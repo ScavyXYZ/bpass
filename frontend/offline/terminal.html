@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="uk">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bpass · Термінал</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f3ed;color:#161b1a;font:500 18px Arial,sans-serif;display:grid;height:100dvh;grid-template-rows:auto minmax(0,1fr) auto;--panel:#e6e6df;--ink:#151918}
+body[data-tone=ok]{--panel:#006343;--ink:white}
+body[data-tone=no]{--panel:#ae2823;--ink:white}
+body[data-tone=wait]{--panel:#f5c34b}
+header,footer,nav,.brand{display:flex;align-items:center}
+header,footer{padding-inline:3vw;gap:2vw}
+header{height:clamp(64px,11vh,112px);font-size:clamp(19px,2.25vw,42px)}
+.brand{font-weight:750;letter-spacing:-.055em;gap:.37em}
+.brand svg{width:1.1em;height:1.1em;fill:currentColor;stroke:none}
+#name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:1px solid #949792;padding-left:2vw;letter-spacing:-.025em}
+time,nav{margin-left:auto}
+time{font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:51fr 49fr;min-height:0}
+figure{position:relative;margin:0;background:#242625}
+canvas{position:absolute;width:100%;height:100%;display:block}
+section{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:4vw;background:var(--panel);color:var(--ink);min-width:0}
+svg{width:23px;height:23px;stroke:currentColor;stroke-width:1.8;fill:none}
+#symbol{width:min(11vw,19vh);height:auto;stroke-width:2.2;margin:0 0 5vh -.8vw}
+body[data-tone=ok] #symbol,body[data-tone=no] #symbol{stroke-width:3.2}
+h1{font-size:min(5.2vw,9vh);line-height:1.02;font-weight:700;letter-spacing:-.045em;margin:0;text-wrap:balance}
+p{font-size:min(2.2vw,4.2vh);line-height:1.25;margin:2.6vh 0 0;text-wrap:balance}
+p:empty{display:none}
+footer{height:clamp(52px,8.5vh,88px);font-size:clamp(14px,1.4vw,24px)}
+button{display:grid;place-items:center;border:0;color:inherit;background:none;min-width:48px;min-height:46px;cursor:pointer}
+button:hover{background:#deded7}
+button+button{border-left:1px solid #c6c7bf}
+a{margin-top:2vh;color:inherit;font-weight:bold;padding-block:10px}
+@media(max-aspect-ratio:1/1){
+ header,footer{padding-inline:5vw;gap:4vw}
+ header{height:8dvh;font-size:clamp(16px,4.2vw,32px)}
+ #name{padding-left:4vw}
+ main{grid-template-columns:1fr;grid-template-rows:55fr 45fr}
+ section{padding:4vw 6vw}
+ #symbol{width:min(14vw,8dvh);margin:0 0 2dvh -1vw}
+ h1{font-size:min(9vw,5.6dvh)}
+ p{font-size:min(5vw,3.1dvh);margin-top:1.4dvh}
+ footer{height:max(48px,7dvh)}
+}
+@media(max-height:500px) and (orientation:landscape){
+ header,footer{height:46px}#symbol{width:10vh;margin-bottom:3vh}section{padding:2.5vw}h1{font-size:7vh}p{font-size:4.5vh}a{margin:0;font-size:15px}
+}
+</style>
+<header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M1 3h13v6H7v20H1zM18 3h13v26h-6V9h-7zM10 14l12-4v15l-12 4z"/></svg>bpass</div><span id="name">Вхід</span><time></time></header>
+<main><figure><canvas aria-label="Відео з камери"></canvas></figure>
+<section role="status" aria-live="polite"><svg id="symbol" viewBox="0 0 24 24" aria-hidden="true"><path id="mark"/></svg><h1>Підключення…</h1><p>Зачекайте</p><a hidden href="/console/">Увійти в консоль</a></section></main>
+<footer><span id="mode">Віртуальний замок</span><nav><button id="sound" aria-label="Звук" aria-pressed="false" title="Звук"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="waves" d="M16 9l6 6m0-6-6 6"/></svg></button>
+<button id="full" aria-label="Повний екран" title="Повний екран"><svg viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/></svg></button></nav></footer>
+<script src="terminal.js"></script>
+</html>

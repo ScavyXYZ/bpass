@@ -1,0 +1,12 @@
+CREATE INDEX consent_active_user ON consent_records(user_id) WHERE revoked_at IS NULL;
+CREATE TABLE gallery_version (revision INTEGER NOT NULL);
+INSERT INTO gallery_version VALUES (0);
+CREATE TRIGGER gallery_users_INSERT AFTER INSERT ON users BEGIN UPDATE gallery_version SET revision=revision+1; END;
+CREATE TRIGGER gallery_users_UPDATE AFTER UPDATE ON users BEGIN UPDATE gallery_version SET revision=revision+1; END;
+CREATE TRIGGER gallery_users_DELETE AFTER DELETE ON users BEGIN UPDATE gallery_version SET revision=revision+1; END;
+CREATE TRIGGER gallery_consent_records_INSERT AFTER INSERT ON consent_records BEGIN UPDATE gallery_version SET revision=revision+1; END;
+CREATE TRIGGER gallery_consent_records_UPDATE AFTER UPDATE ON consent_records BEGIN UPDATE gallery_version SET revision=revision+1; END;
+CREATE TRIGGER gallery_consent_records_DELETE AFTER DELETE ON consent_records BEGIN UPDATE gallery_version SET revision=revision+1; END;
+CREATE TRIGGER gallery_biometric_templates_INSERT AFTER INSERT ON biometric_templates BEGIN UPDATE gallery_version SET revision=revision+1; END;
+CREATE TRIGGER gallery_biometric_templates_UPDATE AFTER UPDATE ON biometric_templates BEGIN UPDATE gallery_version SET revision=revision+1; END;
+CREATE TRIGGER gallery_biometric_templates_DELETE AFTER DELETE ON biometric_templates BEGIN UPDATE gallery_version SET revision=revision+1; END;

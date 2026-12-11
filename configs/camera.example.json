@@ -1,0 +1,13 @@
+{
+  "name": "Main entrance",
+  "source_type": "usb",
+  "source": "0",
+  "width": 1280,
+  "height": 720,
+  "capture_fps": 30,
+  "inference_fps": 8,
+  "access_point_id": null,
+  "enabled": true,
+  "priority": 1,
+  "reconnect_timeout": 3
+}
