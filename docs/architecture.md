@@ -2,11 +2,11 @@
 
 ## Components and data flow
 
-FastAPI lifespan owns one Runtime and shared model instance. Each camera has an independent capture thread and single-slot latest-frame buffer. A cyclic AsyncIO scheduler processes only initiated sessions, discarding obsolete frames instead of queueing tasks. CPU/model work and JPEG encoding run off the API loop. SQL operations use short-lived SQLite connections, foreign keys, WAL, parameterized statements and transactions. No generic repository abstraction or per-camera AI model is created.
+FastAPI lifespan owns one Runtime and shared model instance. Each camera has an independent capture thread and single-slot latest-frame buffer. A cyclic AsyncIO scheduler handles explicit sessions. Separate per-camera tasks run automatic identification. Both use recent frames. CPU/model work and JPEG encoding run off the API loop. SQL operations use short-lived SQLite connections, foreign keys, WAL, parameterized statements and transactions. No generic repository abstraction or per-camera AI model is created.
 
 ```mermaid
 flowchart LR
-  UI[React console / native recovery console] --> API[FastAPI REST]
+  UI[Native bpass console / optional React app] --> API[FastAPI REST]
   UI <--> WS[WebSocket gateway]
   API --> DB[(SQLite + versioned migrations)]
   API --> CM[Camera Manager]
@@ -44,11 +44,17 @@ flowchart LR
   E --> R[Per-session result]
 ```
 
-Capture and inference rates are distinct. Priority adjusts eligibility cadence while cyclic service gives each active camera an opportunity. Fixed-batch-one SFace inference runs sequentially; CUDA is optional through ONNX Runtime with CPU fallback. Detector input is bounded to 320?320 via letterboxing. Models warm up once when present. Idle cameras never trigger face analysis. There is at most one active session per camera and a 15-second timeout.
+Capture and inference rates are distinct. Priority adjusts eligibility cadence while cyclic service gives each active camera an opportunity. SFace and both MiniFASNet sessions support CUDA or CPU. The default auto mode permits CPU fallback during initialization. YuNet uses OpenCV on CPU with a 320×320 letterbox. Automatic lanes continue watching their cameras between explicit sessions.
 
 Preview grids use self-paced JPEG snapshots, one outstanding request per tile. A per-camera JPEG cache shares encoded bytes across viewers. MJPEG is available for dedicated clients; avoid opening 16 persistent HTTP/1.1 streams from one origin. WebSocket queues are bounded to 64 messages with a maximum of 32 subscribers. Clients refresh REST state after reconnect.
 
-## Verification flow
+## Automatic identification in the prototype
+
+`Runtime.sync_lanes` maintains one task per enabled USB, RTSP or HTTP camera assigned to an active mock terminal. A shared gallery refreshes on database revision changes. Each task independently checks quality, liveness and the best candidate against the similarity and margin thresholds. After consecutive matches, the verification manager checks access rights. A successful grant with an image links the access event to an encrypted JPEG and an inferred direction (alternating per person across all terminals, starting with entry) plus the terminal and camera names in `passages`.
+
+The operator monitor polls `/api/cameras/{id}/terminal` for each camera and `/api/passages?point=ID` for the last grant. The single-camera screen uses the same JPEG and status headers. Neither view measures a physical crossing.
+
+## Claimed-identity verification via API
 
 ```mermaid
 sequenceDiagram
@@ -108,7 +114,7 @@ erDiagram
 
 IDs are UUIDs except deterministic demo/bootstrap records. Timestamps are UTC ISO 8601. Templates have one encrypted row per user; consent has a separate history. Permissions refer to exactly one user or group. Camera deletion preserves access-point history while setting historical camera references to NULL. Explicit personal-data deletion also removes attributable historical rows.
 
-## Access decision
+## Claimed-identity access decision
 
 ```mermaid
 flowchart TD
@@ -151,4 +157,4 @@ sequenceDiagram
 
 SQLite's standard-library driver replaces unavailable SQLAlchemy/Alembic in this environment; migrations live in `backend/app/database/migrations/`. The schema tracker and DDL run in a transaction. Production migration changes require adding a new numbered SQL file, not editing applied migrations.
 
-The React console uses TanStack Query, Recharts, Lucide and strict TypeScript; shared CSS provides an equivalent small component styling system instead of shadcn/Tailwind. A fully local native console provides the same essential workflows when npm packages are unavailable. It is intentionally documented separately from the unbuilt React source.
+The React console uses TanStack Query, Recharts, Lucide and strict TypeScript; shared CSS provides an equivalent small component styling system instead of shadcn/Tailwind. The primary Ukrainian console in `frontend/offline/` uses native browser modules and does not require an npm build.

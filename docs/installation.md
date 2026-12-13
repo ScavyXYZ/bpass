@@ -1,12 +1,14 @@
 # Installation
 
-Use Python 3.12+ and Node 22+; Windows/Python 3.14 was exercised. Install Python dependencies in a project venv. Use `npm.cmd` in PowerShell when script execution policy blocks `npm.ps1`. No OS-wide changes or activation script is needed.
+Use Python 3.12+ for the primary console. Node 22+ is needed for the optional React build and Node tests. Windows/Python 3.14 was exercised. Install Python dependencies in a project venv. Use `npm.cmd` in PowerShell when script execution policy blocks `npm.ps1`. No OS-wide changes or activation script is needed.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 .\.venv\Scripts\python.exe scripts\run_demo.py
 ```
+
+Open [the demo console](http://127.0.0.1:8000/console/). For USB/IP cameras, follow the [real camera setup](../README.md) and [operator guide](console.md). The primary console runs without npm.
 
 Linux equivalent:
 
@@ -20,12 +22,30 @@ Linux has not been exercised here. OpenCV device indices depend on the OS. RTSP 
 
 For React, run `npm.cmd --prefix frontend install` and `npm.cmd --prefix frontend run build`. Build assets are served by the same backend, avoiding CORS and cross-origin session cookies. The dependency-free console is available immediately at `/console/`. Stop/restart the backend after creating `frontend/dist/`, because static mounts are registered during application creation.
 
-Optional GPU inference: install `backend/requirements-gpu.txt` into a compatible Python/CUDA environment. Do not install CPU and GPU ONNX Runtime distributions together. Models are manually provisioned; see `models/README.md`. PyTorch is not required for inference; this avoids a large mandatory runtime when no training is performed.
+## NVIDIA CUDA
+
+Створіть окреме середовище без глобальних пакетів Python. Пакети `onnxruntime` і `onnxruntime-gpu` надають той самий модуль. Встановлюйте лише один із них у кожному середовищі.
+
+```powershell
+python -m venv .venv-cuda
+.\.venv-cuda\Scripts\python.exe -m pip install -r backend\requirements-gpu.txt
+```
+
+Перевірена конфігурація на Windows використовує Python 3.14, `onnxruntime-gpu==1.32.0` та бібліотеки CUDA 13 і cuDNN 9. Драйвер NVIDIA та сумісні бібліотеки потрібні окремо. Якщо сумісна збірка PyTorch вже містить ці DLL, задайте абсолютний шлях до її каталогу `torch/lib` у локальному `.env` як `FACEPASS_CUDA_DLL_DIR`. Завантажуються бібліотеки з указаного каталогу, імпорт PyTorch програмі не потрібен. Використовуйте лише довірений каталог. Якщо бібліотеки доступні через стандартний пошук ONNX Runtime, залиште змінну незаданою.
+
+```powershell
+.\.venv-cuda\Scripts\python.exe scripts\run_camera.py --device cuda --check
+.\.venv-cuda\Scripts\python.exe scripts\run_camera.py --device cuda
+```
+
+Прапорець `--check` виконує пробні обчислення без відкриття камери. Перед запуском переконайтеся, що [моделі](../models/README.md) встановлено. Якщо перевірка не проходить, перевірте драйвер через `nvidia-smi`, сумісність DLL та шлях до інтерпретатора. Для запуску на процесорі використовуйте `.\.venv\Scripts\python.exe scripts\run_camera.py --device cpu`.
+
+## Browser tests
 
 For browser tests, install `backend/requirements-dev.txt` and a Playwright Chromium browser (`python -m playwright install chromium`), or set `PLAYWRIGHT_CHROMIUM` to an existing Chrome/Edge executable. Existing local Puppeteer Chrome installations are detected automatically.
 
 ## Restricted/offline environment
 
-Network calls to package registries failed with WinError 10013/EACCES in this session. Existing system Python packages plus venv-local `wsproto`/`pyserial` recovered from pip cache allowed the backend and browser console to run. `scripts/find_cached_wheels.py` is an optional local-cache inspection utility, not a replacement for a dependency lock or installer. On a connected machine, use a clean venv and normal requirements installation.
+Install packages and provision [the models](real-face-verification.md) before moving to an offline host. The demo uses synthetic sources and requires no model files.
 
 No runtime CDN, remote video, or cloud inference is used by the operational console. React dependencies must be installed before building. Do not expose the development server directly to an untrusted network.

@@ -1,39 +1,18 @@
 """Optional ONNX Runtime execution provider with CPU fallback and bounded parallelism."""
 
-import logging
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-logger = logging.getLogger(__name__)
+from app.vision.runtime import create_session
 
 
 class OnnxEmbedding:
-    def __init__(self, model: Path):
-        import onnxruntime as ort
-
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 2
-        options.inter_op_num_threads = 1
-        options.log_severity_level = 3
-        options.enable_mem_pattern = True
-        providers = ort.get_available_providers()
-        selected = (
-            ["CUDAExecutionProvider", "CPUExecutionProvider"]
-            if "CUDAExecutionProvider" in providers
-            else ["CPUExecutionProvider"]
-        )
-        try:
-            self.session = ort.InferenceSession(str(model), sess_options=options, providers=selected)
-        except Exception:
-            logger.warning("onnx_gpu_unavailable_using_cpu")
-            self.session = ort.InferenceSession(
-                str(model), sess_options=options, providers=["CPUExecutionProvider"]
-            )
+    def __init__(self, model: Path, device: str = "auto", directory: Path | None = None):
+        self.session = create_session(model, device, directory, 112, 128)
         self.input_name = self.session.get_inputs()[0].name
         self.provider = self.session.get_providers()[0]
-        self.feature(np.zeros((112, 112, 3), dtype=np.uint8))
 
     def feature(self, aligned: np.ndarray) -> np.ndarray:
         # Match OpenCV SFace blobFromImage: RGB float32 pixels, no scale/mean subtraction.

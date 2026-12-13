@@ -6,20 +6,16 @@ bpass uses YuNet/SFace and a local two-model MiniFASNet presentation-attack dete
 
 Open `http://127.0.0.1:8001/console/` and log in with your existing administrator account.
 
-1. **Permissions → Grant access:** select your enrolled member profile and **Local webcam entrance**. Keep an existing valid grant if already configured.
-2. **Live Cameras → Start verification:** select your profile, **Local USB webcam** and the **Face** method.
-3. Face the camera with even lighting; keep your whole face visible and be the only person in view.
-4. Watch face match, cosine similarity, liveness, PAD score and consecutive LIVE count.
-5. Three consecutive eligible frames trigger a fresh permissions check and an unlock command.
-6. **Access Points / Hardware:** expect `UNLOCKED`, then automatic `LOCKED`. **Events** records `ACCESS_GRANTED`, method `face`.
-
-You can edit the point's unlock duration to up to 10 seconds for easier observation. Existing enrolled SFace templates remain compatible; this upgrade does not require re-enrollment or delete user data.
+1. In **Користувачі → Змінити**, grant access to the terminal assigned to the camera. Follow the [console guide](console.md) for enrollment.
+2. Open **Термінали → Перегляд**. On a default `run_camera.py` launch the server identifies eligible participants automatically.
+3. Have one consenting participant face the camera in even light and wait for **Прохід дозволено**. Step away before the next attempt.
+4. Check **Журнал** for a photo, terminal, direction and time. A grant is not proof of physical passage.
 
 ## Decision rules
 
-Both PAD models must predict class 1 (live) above the configured threshold (default 0.90). The displayed score is the lower live-class softmax output, not a calibrated probability. Three distinct camera frames must consecutively match the claimed user's template and pass PAD. Poor/no-face/uncertain observations reset the sequence. Mismatch and confident spoof classification deny; uncertainty waits within the session timeout and never authorizes access.
+Both PAD models must predict class 1 (live) above the configured threshold (default 0.90). The displayed score is the lower live-class softmax output, not a calibrated probability. Three distinct camera frames must consecutively match the same eligible template and pass PAD. Poor/no-face/uncertain observations reset the sequence. Mismatch and confident spoof classification deny; uncertainty waits within the session timeout and never authorizes access.
 
-Current active user/point, individual/group permission, schedule and expiration are checked again immediately before commanding hardware. Missing weights, failed hashes, disabled PAD and inference errors fail closed. Disabling PAD does not enable face-only unlock. PIN/manual alternatives remain available. Physical hardware requires a separately configured ESP32 controller.
+Current active user/point, individual/group permission, schedule and expiration are checked again immediately before commanding hardware. Missing weights, failed hashes, disabled PAD and inference errors fail closed. Disabling PAD does not enable face-only unlock. PIN and manual operations are separate API workflows. Automatic lanes require mock hardware.
 
 ## Installation and configuration
 

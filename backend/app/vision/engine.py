@@ -34,6 +34,7 @@ class Observation:
 class VisionEngine:
     def __init__(self, config: Config, liveness: LivenessProvider | None = None):
         self.lock = threading.Lock()
+        self.device = config.device
         self.liveness = liveness or UnavailableLiveness()
         self.detector = None
         self.recognizer = None
@@ -54,11 +55,14 @@ class VisionEngine:
                     str(config.detector), "", (320, 320), 0.9, 0.3, 1000
                 )
                 try:
-                    self.embedding = OnnxEmbedding(config.recognizer)
+                    self.embedding = OnnxEmbedding(config.recognizer, config.device, config.cuda_dll_dir)
                     self.provider = self.embedding.provider + " / YuNet CPU"
                 except ImportError:
-                    pass
+                    if config.device == "cuda":
+                        raise
                 except Exception:
+                    if config.device == "cuda":
+                        raise
                     logger.exception("onnx_embedding_failed_using_opencv")
                     self.embedding = None
                 if self.embedding is None:
@@ -84,6 +88,7 @@ class VisionEngine:
     def status(self) -> dict:
         return dict(
             ready=self.ready,
+            requested_device=self.device,
             provider=self.provider,
             model_id=self.model_id,
             hashes=self.model_hashes,

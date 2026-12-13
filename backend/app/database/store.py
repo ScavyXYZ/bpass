@@ -43,11 +43,11 @@ class Store:
                     db.execute("INSERT INTO schema_migrations VALUES (?)", (script.stem,))
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
+    def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
-        db.execute("BEGIN")
+        db.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
         try:
             with db:
                 yield db

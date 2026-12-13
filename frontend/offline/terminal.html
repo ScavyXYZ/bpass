@@ -46,11 +46,20 @@ a{margin-top:2vh;color:inherit;font-weight:bold;padding-block:10px}
 @media(max-height:500px) and (orientation:landscape){
  header,footer{height:46px}#symbol{width:10vh;margin-bottom:3vh}section{padding:2.5vw}h1{font-size:7vh}p{font-size:4.5vh}a{margin:0;font-size:15px}
 }
+.back{flex:none;display:inline-flex;align-items:center;margin:0;border:1px solid #bbc4bd;padding:9px 12px;font-size:16px;border-radius:5px;text-decoration:none}
+.back:hover{background:#deded7}
+#full{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;padding-inline:12px}
+@media(max-width:650px){
+ .brand,time{display:none}
+ .back{font-size:14px;padding-inline:8px}
+ footer{gap:6px;padding-inline:10px;font-size:12px}
+ #full{padding-inline:6px;font-size:12px}
+}
 </style>
-<header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M1 3h13v6H7v20H1zM18 3h13v26h-6V9h-7zM10 14l12-4v15l-12 4z"/></svg>bpass</div><span id="name">Вхід</span><time></time></header>
+<header><a id="back" class="back" href="/console/?tab=points">← Термінали</a><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M1 3h13v6H7v20H1zM18 3h13v26h-6V9h-7zM10 14l12-4v15l-12 4z"/></svg>bpass</div><span id="name">Вхід</span><time></time></header>
 <main><figure><canvas aria-label="Відео з камери"></canvas></figure>
-<section role="status" aria-live="polite"><svg id="symbol" viewBox="0 0 24 24" aria-hidden="true"><path id="mark"/></svg><h1>Підключення…</h1><p>Зачекайте</p><a hidden href="/console/">Увійти в консоль</a></section></main>
+<section role="status" aria-live="polite"><svg id="symbol" viewBox="0 0 24 24" aria-hidden="true"><path id="mark"/></svg><h1>Підключення…</h1><p>Зачекайте</p><a id="signin" hidden href="/console/">Увійти в консоль</a></section></main>
 <footer><span id="mode">Віртуальний замок</span><nav><button id="sound" aria-label="Звук" aria-pressed="false" title="Звук"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="waves" d="M16 9l6 6m0-6-6 6"/></svg></button>
-<button id="full" aria-label="Повний екран" title="Повний екран"><svg viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/></svg></button></nav></footer>
+<button id="full" aria-label="Повний екран" title="Повний екран"><svg viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/></svg><span>На весь екран</span></button></nav></footer>
 <script src="terminal.js"></script>
 </html>

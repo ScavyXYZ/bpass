@@ -97,6 +97,8 @@ def test_database_foreign_keys_and_constraints(client):
         "004_gallery",
         "005_passages",
         "006_terminal_removal",
+        "007_payments",
+        "008_bidirectional",
     ]
 
 

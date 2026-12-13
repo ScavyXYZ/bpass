@@ -1,6 +1,8 @@
 # Validation report — 2026-12-07
 
-## Current face-unlock implementation
+This historical report covers the earlier UI. See [testing](testing.md) for the current console and test results.
+
+## Face-unlock implementation at the time
 
 Installed and SHA-256 verified MiniFASNetV2/V1SE ONNX models, with actual loading/warmup/inference checks. Two context scales must confidently agree on LIVE, and three consecutive frames must also match the claimed profile before fresh permission/schedule evaluation and unlock. Poor/no-face/unknown observations reset confirmation and never grant. Migration 003 adds PAD score/reason/model and confirmation count, preserving existing users/templates/permissions.
 

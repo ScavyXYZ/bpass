@@ -8,6 +8,7 @@ from app.core.security import Vault
 from app.database.seed import seed
 from app.database.store import Store, utcnow
 from app.events.bus import EventBus
+from app.hardware.led import LedDisplay, resolve_points
 from app.hardware.router import HardwareRouter
 from app.inference.scheduler import InferenceScheduler
 from app.monitoring.service import MonitoringService
@@ -41,7 +42,13 @@ class Runtime:
         self.tasks: list[asyncio.Task] = []
         self.gates = {}
         self.gallery = Gallery(self.verification)
+        self.payment_gallery = Gallery(self.verification, payments=True)
+        self.payment_cameras = set()
         self.lane_tasks = {}
+        self.led = None
+        if config.led_port:
+            points = resolve_points(self.store, config.led_points, config.mode)
+            self.led = LedDisplay(config.led_port, points)
 
     async def start(self) -> None:
         lanes = []
@@ -50,6 +57,8 @@ class Runtime:
         await self.hardware.load()
         await self.cameras.load()
         self.tasks = [asyncio.create_task(self.scheduler.run()), asyncio.create_task(self._telemetry())]
+        if self.led:
+            self.tasks.append(asyncio.create_task(self.led.run(self.hardware, self.cameras)))
         for camera, point in lanes:
             self.add_lane(camera, point)
         self.sync_lanes()
@@ -105,7 +114,10 @@ class Runtime:
     def doors(self) -> list[dict]:
         return [
             {**point, **self.hardware.snapshot(point["id"])}
-            for point in self.store.all("SELECT * FROM access_points WHERE deleted_at IS NULL ORDER BY name")
+            for point in self.store.all(
+                "SELECT id,name,zone_id,enabled,unlock_seconds FROM access_points "
+                "WHERE deleted_at IS NULL ORDER BY name"
+            )
         ]
 
     async def close(self) -> None:

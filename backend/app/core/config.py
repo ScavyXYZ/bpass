@@ -8,6 +8,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Config(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="FACEPASS_", env_file=".env", extra="ignore")
     mode: Literal["demo", "production"] = "demo"
+    device: Literal["auto", "cpu", "cuda"] = "auto"
+    cuda_dll_dir: Path | None = None
+    led_port: str | None = None
+    led_points: list[str] = Field(default_factory=list, max_length=4)
     data_dir: Path = Path("data")
     admin_password: str | None = None
     detector: Path = Path("models/face_detection_yunet_2023mar.onnx")

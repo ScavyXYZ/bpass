@@ -2,6 +2,47 @@
 
 Pydantic Settings reads `.env` and `FACEPASS_*` environment variables. Paths are relative to the repository when using the launcher. Production and demo have separate SQLite files and encryption keys.
 
+## Режими автоматичного проходу
+
+Звичайний запуск `scripts/run_camera.py` без `--lane`, `--turnstile` та `--turnstile-file` встановлює `FACEPASS_PROTOTYPE=true`, якщо змінну ще не задано в середовищі процесу. У цьому режимі сервер враховує активні профілі зі згодою, сумісним шаблоном та ознакою `hands_free` або належністю до явного списку. Доступ до термінала перевіряється окремо. Кілька камер можуть мати спільний термінал. [Інструкція оператора](console.md).
+
+Для пілота з фіксованим списком зупиніть звичайний процес, перевірте, що `FACEPASS_PROTOTYPE` вимкнено, й виберіть одну з команд. Замініть приклади кодами вже зареєстрованих учасників, які дали згоду.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_camera.py --turnstile FP-1001 FP-1002
+```
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_camera.py --turnstile-file .\participants.txt --lane webcam-local --lane "Вихідна"
+```
+
+Файл UTF-8 містить по одному коду на рядок. Зберігайте його поза Git. Повторіть `--lane` для кожної камери за назвою або ID. Без цього параметра типовий вибір — `webcam-local`. Кожній вибраній камері потрібен окремий активний термінал із віртуальним замком. Зміни файлу набувають чинності після перезапуску. Для відкликання прямого дозволу змініть профіль у консолі.
+
+| Змінна | Типове значення | Призначення |
+| --- | --- | --- |
+| `FACEPASS_PROTOTYPE` | `false` у Config | Автоматичне підключення камер у режимі реальних моделей |
+| `FACEPASS_TURNSTILE_USERS` | `[]` | JSON-масив до 5 000 кодів |
+| `FACEPASS_TURNSTILE_FILE` | відсутній | Файл замінює масив кодів під час запуску |
+| `FACEPASS_TURNSTILE_CAMERAS` | `["webcam-local"]` | JSON-масив назв або ID для фіксованого списку |
+| `FACEPASS_TURNSTILE_THRESHOLD` | `0.60` | Мінімальна подібність кандидата в пошуку 1:N |
+| `FACEPASS_TURNSTILE_MARGIN` | `0.08` | Мінімальна різниця між двома найкращими результатами |
+
+Ліміт списку не визначає швидкодії. Команда `.\.venv\Scripts\python.exe benchmarks\gallery_5000.py` вимірює пошук серед готових векторів та перевірку версії бази. Вона не вимірює час від отримання відеокадру до рішення.
+
+## Обчислення на GPU
+
+Параметр `--device` у `run_camera.py` має пріоритет над `FACEPASS_DEVICE`. [Встановлення залежностей](installation.md).
+
+| Режим | Поведінка |
+| --- | --- |
+| `auto` | Типовий режим. Пробує CUDA, якщо вона доступна. Під час ініціалізації кожної моделі можливий перехід на CPU. |
+| `cuda` | Вимагає CUDA для SFace та обох MiniFASNet. Якщо модель не завантажилася на GPU, перевірка запуску завершується з помилкою. |
+| `cpu` | Використовує CPU без завантаження бібліотек CUDA. |
+
+`FACEPASS_CUDA_DLL_DIR` задає необов’язковий шлях до бібліотек. Перевірте `vision.requested_device`, `inference_provider` і `liveness.provider` у відповіді `GET /api/system`. Підготовка кадру, YuNet і пошук у галереї виконуються на CPU.
+
+## Server settings
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `FACEPASS_MODE` | `demo` | `demo` or `production`; launcher flag overrides |
@@ -24,6 +65,6 @@ Camera settings persist in SQLite: ID, name, type, encrypted source, width/heigh
 
 Capture FPS is bounded to 30; requested inference FPS to 15. Priority weights the scheduling cadence; cyclic visitation prevents starvation. Preview snapshots aim at roughly 10 FPS independently of capture and inference. Browser request scheduling and JPEG encoding may reduce actual preview FPS. MJPEG is also available as a dedicated endpoint for single-camera clients.
 
-UTC schedules support weekdays `0` (Monday) through `6` and same-day minute ranges. Use two schedules for an overnight interval. Permission dates require timezone offsets. UI date filters are interpreted in the browser's local timezone and converted to UTC.
+UTC schedules support weekdays `0` (Monday) through `6` and same-day minute ranges. Use two schedules for an overnight interval. Permission dates require timezone offsets. The passage log displays browser-local time and filters by direction and terminal.
 
-Retention can be changed through Settings or `PUT /api/settings`; the task runs approximately once per minute. Changing mode or model paths requires restart. Hardware serial ports/keys are set through the protected hardware API and encrypted at rest.
+Retention can be changed through `PUT /api/settings`; the task runs approximately once per minute. Deleting expired access events also removes their passage photos. Changing mode or model paths requires restart. Hardware serial ports/keys are set through the protected hardware API and encrypted at rest.

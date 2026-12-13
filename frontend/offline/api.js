@@ -1,6 +1,7 @@
-export async function api(path, method = 'GET', body) {
+export async function api(path, method = 'GET', body, signal) {
   const response = await fetch(`/api${path}`, {
     method,
+    signal,
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-FacePass-Client': 'console' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),

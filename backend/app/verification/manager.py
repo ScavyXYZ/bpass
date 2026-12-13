@@ -21,7 +21,7 @@ class ActiveSession:
     id: str
     user_id: str
     camera_id: str
-    point_id: str
+    point_id: str | None
     kind: str
     demo_result: str = "match"
     started: float = field(default_factory=time.monotonic)
@@ -70,7 +70,7 @@ class VerificationManager:
         if not worker or worker.status != "ONLINE":
             raise ValueError("Camera is not online")
         point = worker.config["access_point_id"]
-        if not point:
+        if not point and not (kind == "enroll" and worker.config.get("checkout")):
             raise ValueError("Assign camera to an access point first")
         if not self.consent(user["id"]):
             raise ValueError("Active biometric consent required")
@@ -177,10 +177,17 @@ class VerificationManager:
                 tuple(event.values()),
             )
             if granted and session.photo:
+                # Infer across all terminals inside the same transaction as the new passage.
+                previous = db.execute(
+                    """SELECT p.direction FROM access_events e JOIN passages p ON p.event_id=e.id
+                       WHERE e.user_id=? ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1""",
+                    (session.user_id,),
+                ).fetchone()
+                direction = "out" if previous and previous[0] == "in" else "in"
                 db.execute(
-                    """INSERT INTO passages SELECT ?,p.direction,p.name,c.name,?
+                    """INSERT INTO passages SELECT ?,?,p.name,c.name,?
                        FROM access_points p JOIN cameras c ON c.id=? WHERE p.id=?""",
-                    (event["id"], session.photo, session.camera_id, session.point_id),
+                    (event["id"], direction, session.photo, session.camera_id, session.point_id),
                 )
         self.bus.publish("access_event", event)
         self.active.pop(session.camera_id, None)

@@ -30,7 +30,7 @@ import type {
   System,
   User,
 } from '../types';
-import { ApiError, human, number as n, request, sessionSummary } from '../services/api';
+import { ApiError, human, number as n, request } from '../services/api';
 import { useGateway } from '../hooks/useGateway';
 import { Badge, Headline, Meter, Table } from '../components/ui';
 import { ActionDialog, Input } from '../components/ActionDialog';
@@ -999,7 +999,11 @@ export function App() {
     ) : dialog?.kind === 'user' ? (
       <>
         <Input label="Full name" name="name" value={user?.name} required />
-        <Input label="Identifier" name="identifier" value={user?.identifier} required />
+        {user ? (
+          <Input label="Identifier" name="identifier" value={user.identifier} required />
+        ) : (
+          <small>Identifier generated automatically on save</small>
+        )}
         <label>
           Role
           <select name="role_id" defaultValue={user?.role_id || 'member'}>

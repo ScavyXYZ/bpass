@@ -1,6 +1,12 @@
 # Hardware integration
 
+**Automatic terminal mode uses virtual locks only.** The serial adapter described below is a separate integration. The [operator monitor](console.md) shows authorization and live video. It does not receive a physical crossing signal.
+
 Mock is the default for every access point and is always required in demo mode. It maintains per-door monotonic unlock deadlines, auto-lock state and a bounded command replay cache. The UI shows virtual actuator state. Production must explicitly configure serial hardware through `PUT /api/hardware/{point_id}`; disconnected devices fail closed and do not silently become mock.
+
+## ESP32 LED display
+
+The [USB LED simulator](../firmware/led/README.md) mirrors up to four mock terminals on a separate board. It is independent of the actuator protocol below. Keep the terminal configured as mock. The optional LED port is dedicated to the display and cannot be shared with another controller. Demo mode may send colors to this display while all lock operations remain simulated.
 
 ## ESP32 model door
 
@@ -20,7 +26,7 @@ pio run --project-dir firmware
 pio run --project-dir firmware --target upload --upload-port COM5
 ```
 
-These commands were not run here: firmware tooling/physical ESP32 were unavailable.
+On 2026-12-13 PlatformIO compiled the ESP32 firmware in a temporary copy with the example header and system certificates for uv. The binary was not flashed. No controller, actuator or sensor was tested.
 
 ## Backend selection
 

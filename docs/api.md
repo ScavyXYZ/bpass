@@ -15,9 +15,14 @@ Invoke-RestMethod http://127.0.0.1:8000/api/cameras -WebSession $session
 | `/api/cameras` | list/create; PUT/DELETE `/{id}`; POST `/{id}/start`, `stop`, `reconnect`, `probe` | Read: viewer; lifecycle: operator; configuration: admin |
 | `/api/cameras/{id}/snapshot` | Current JPEG; 503 without a frame | Viewer |
 | `/api/cameras/{id}/stream` | Shared-encode MJPEG, max 10 FPS | Viewer |
-| `/api/users` | Search/role filter, create, edit, delete personal data | Read: viewer; write: admin |
+| `/api/cameras/{id}/terminal` | GET one JPEG with `X-Lane-State` and `X-Lane-Box` (JSON `[x,y,width,height]` or `null`). HTTP 503 for missing or stale video | Viewer |
+| `/api/passage-terminals` | GET filter choices including deleted terminals with retained passages | Operator |
+| `/api/passages` | GET `?point=ID&direction=in&page=1`. Omit filters for all directions and terminals. Returns `items` newest first (25 per page) and `more` | Operator |
+| `/api/passages/{event_id}/photo` | GET JPEG for a retained grant | Operator |
+| `/api/cameras/devices` | GET Windows DirectShow device names and indices without starting capture | Admin |
+| `/api/users` | Search/role filter, create, edit, delete personal data. Omitting `identifier` on POST generates a unique six-digit code returned with `id`. Omitting it on PUT keeps the current code. | Read: viewer; write: admin |
 | `/api/roles`, `/api/groups` | Fixed console roles; group list/create and membership PUT/DELETE | Read: viewer; groups write: admin |
-| `/api/access-points`, `/api/access-zones` | Read/create; point edit; POST `/{id}/unlock` audited override | Read: viewer; write: admin |
+| `/api/access-points`, `/api/access-zones` | Read/create; bidirectional point edit, DELETE `/api/access-points/{id}`; POST `/{id}/unlock` audited override | Read: viewer; write: admin |
 | `/api/permissions`, `/api/schedules` | List/create, permission DELETE | Read: viewer; write: admin |
 | `/api/enrollment` | POST user_id/camera_id/consent; DELETE `/{user_id}` revokes consent/template | Operator |
 | `/api/verification` | POST claimed identifier/camera/method; GET `/{session_id}` | Operator |
@@ -26,6 +31,12 @@ Invoke-RestMethod http://127.0.0.1:8000/api/cameras -WebSession $session
 | `/api/settings`, `/api/system/audit` | Retention configuration, audit list | Admin |
 | `/api/hardware` | Door states; PUT `/{point_id}` selects mock/serial | Read: viewer; write: admin |
 | `/api/demo/cameras/{id}/{disconnect,reconnect}` | Synthetic fault injection; unavailable in production | Operator |
+
+## Prototype console
+
+When creating or updating a member, `terminal_ids` sets the direct unrestricted terminal grants. Terminal deletion detaches cameras and preserves historical passage photos. Member deletion removes that member’s passage records and photos. The passage log contains grants with photos. Use `/api/events` for broader event history.
+
+With explicit consent to hands-free recognition and passage photos the console sends `"hands_free": true` in the enrollment request. Poll `GET /api/verification/{session_id}` or cancel with `POST /api/enrollment/{session_id}/cancel`. The automatic lane runs on the server independently of open browser tabs.
 
 Enrollment requires JSON `{ "user_id":"demo-1", "camera_id":"cam-01", "consent":true }`. Poll returned session ID until `finished_at` is set. Successful enrollment terminates as `STANDBY` with reason `Enrollment complete`; it never opens the door.
 
@@ -36,3 +47,16 @@ Face sessions expose `face_match`, cosine `similarity`, `liveness`, exact `model
 Migration 003 adds `liveness_score`, `liveness_reason`, `liveness_model` and `consecutive_live`. Production requires the configured number of consecutive matching LIVE observations (default three). UNKNOWN observations keep the session pending for a clearer frame within its timeout and reset the count. `/api/system.liveness` is now a readiness object (`available`, `provider`, `model_id`, `threshold`, `error`) for the installed MiniFASNet ensemble.
 
 WebSocket `/api/ws` shares the session cookie and emits `{type,data}` messages: `telemetry`, `verification`, `access_event`, `heartbeat`. Telemetry contains camera/hardware status, resources and active session count. Each subscriber has a bounded 64-message queue; old messages drop under backpressure. Reconnect and refresh REST snapshots after connection loss. Session expiry is checked throughout connections.
+
+## [Internal balance and checkout](payments.md)
+
+Use `checkout: true` with `access_point_id: null` for a dedicated camera. Member opt-in uses `face_pay: true`. Each request uses an integer `amount` in kopiykas and a unique UUID `operation_id`. Reuse that UUID only when retrying the same operation. The ledger serializes the balance check and receipt insertion in a single write transaction.
+
+| Method and route | Role | Purpose |
+| --- | --- | --- |
+| `GET /api/payments/balances` | Operator | Member IDs, balances and payment opt-in |
+| `POST /api/payments/credit/{member}` | Administrator | Credit the specified profile |
+| `POST /api/payments/charge` | Operator | Include `camera_id`. The server identifies the buyer. Only demo accepts `demo_user` for synthetic input. |
+| `GET /api/payments` | Operator | Latest 50 entries, newest first |
+
+Inspect `kind` on the receipt. Only `paid` means a successful purchase. `insufficient` records an unchanged balance. Credits use `credit`. Unsuccessful face recognition creates no financial entry.

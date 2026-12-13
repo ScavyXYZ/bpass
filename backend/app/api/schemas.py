@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class CameraInput(BaseModel):
+    checkout: bool = False
     name: str = Field(min_length=1, max_length=80)
     source_type: Literal["synthetic", "usb", "virtual", "rtsp", "http", "file"] = "synthetic"
     source: str = Field(default="1", min_length=1, max_length=2048)
@@ -19,9 +20,13 @@ class CameraInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_source(self) -> "CameraInput":
+        if self.checkout and self.access_point_id is not None:
+            raise ValueError("A checkout camera cannot operate a turnstile")
         if self.source == "[configured]":
             return self
-        if self.source_type in ("usb", "virtual") and not self.source.isdigit():
+        if self.source_type in ("usb", "virtual") and not (
+            self.source.isascii() and self.source.isdigit() and len(self.source) <= 3
+        ):
             raise ValueError("USB/virtual source must be a nonnegative device index")
         if self.source_type in ("rtsp", "http"):
             from urllib.parse import urlparse
@@ -34,9 +39,10 @@ class CameraInput(BaseModel):
 
 
 class UserInput(BaseModel):
+    face_pay: bool | None = None
     terminal_ids: list[str] | None = None
     name: str = Field(min_length=1, max_length=100)
-    identifier: str = Field(min_length=1, max_length=100)
+    identifier: str | None = Field(default=None, min_length=1, max_length=100)
     role_id: Literal["admin", "operator", "viewer", "member"] = "member"
     password: str | None = Field(default=None, min_length=12, max_length=128)
     pin: str | None = Field(default=None, pattern=r"^\d{6,12}$")
@@ -49,7 +55,6 @@ class LoginInput(BaseModel):
 
 
 class PointInput(BaseModel):
-    direction: Literal["in", "out"] = "in"
     name: str = Field(min_length=1, max_length=100)
     zone_id: str | None = None
     enabled: bool = True

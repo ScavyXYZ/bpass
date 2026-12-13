@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import secrets
+import sys
 import time
 from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
@@ -22,6 +23,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.api.auth import RateLimiter, administrator, authenticated, operator, runtime, user_from_token
+from app.api.payments import router as payment_router
 from app.api.schemas import (
     CameraInput,
     EnrollmentInput,
@@ -38,6 +40,7 @@ from app.database.store import uid, utcnow
 from app.services.runtime import Runtime
 
 router = APIRouter(prefix="/api")
+router.include_router(payment_router)
 limiter = RateLimiter()
 
 
@@ -99,6 +102,29 @@ def cameras(rt: Runtime = Depends(runtime)) -> list[dict]:
     return rt.cameras.snapshots()
 
 
+@router.get("/cameras/devices", dependencies=[Depends(administrator)])
+def camera_devices() -> list[dict]:
+    """List local capture devices using the same backend as the camera worker."""
+    if sys.platform != "win32":
+        return []
+    import cv2
+    from cv2_enumerate_cameras import enumerate_cameras
+
+    devices = []
+    for device in enumerate_cameras(cv2.CAP_DSHOW):
+        name = device.name or "Камера"
+        if "iriun" in name.casefold():
+            name = "Віртуальна камера"
+        devices.append({"index": device.index, "name": name})
+    return devices
+
+
+def check_usb(rt, values):
+    conflict = rt.cameras.conflict(values)
+    if conflict:
+        raise HTTPException(409, conflict)
+
+
 @router.post("/cameras", dependencies=[Depends(administrator)], status_code=201)
 async def add_camera(body: CameraInput, rt: Runtime = Depends(runtime)) -> dict:
     if body.source == "[configured]":
@@ -111,6 +137,7 @@ async def add_camera(body: CameraInput, rt: Runtime = Depends(runtime)) -> dict:
     if rt.config.mode == "production" and body.source_type == "synthetic":
         raise HTTPException(422, "Synthetic cameras are restricted to demo mode")
     values["id"] = uid()
+    check_usb(rt, values)
     values["source"] = "enc:" + rt.vault.encrypt(values["source"].encode()).decode()
     rt.store.insert("cameras", values)
     await rt.cameras.replace(values)
@@ -133,6 +160,7 @@ async def edit_camera(camera_id: str, body: CameraInput, rt: Runtime = Depends(r
         require_row(rt, "access_points", values["access_point_id"])
     if rt.config.mode == "production" and body.source_type == "synthetic":
         raise HTTPException(422, "Synthetic cameras are restricted to demo mode")
+    check_usb(rt, {**values, "id": camera_id})
     await rt.verification.cancel_camera(camera_id, "Camera configuration changed")
     rt.store.execute(
         f"UPDATE cameras SET {','.join(key + '=?' for key in values)} WHERE id=?",
@@ -162,8 +190,9 @@ async def camera_action(
     values = require_row(rt, "cameras", camera_id)
     if action == "probe":
         return rt.cameras.workers[camera_id].snapshot()
-    await rt.verification.cancel_camera(camera_id, "Camera lifecycle changed")
     values["enabled"] = action != "stop"
+    check_usb(rt, values)
+    await rt.verification.cancel_camera(camera_id, "Camera lifecycle changed")
     rt.store.execute("UPDATE cameras SET enabled=? WHERE id=?", (values["enabled"], camera_id))
     await rt.cameras.replace(values)
     rt.sync_lanes()
@@ -264,6 +293,10 @@ def users(
 
 def user_values(body: UserInput) -> dict:
     values = body.model_dump(exclude={"password", "pin", "terminal_ids"})
+    if body.identifier is None:
+        values.pop("identifier")
+    if body.face_pay is None:
+        values.pop("face_pay")
     if body.password:
         values["password_hash"] = password_hash(body.password)
     if body.pin:
@@ -295,14 +328,22 @@ def sync_member_grants(db, user_id, terminal_ids):
 @router.post("/users", dependencies=[Depends(administrator)], status_code=201)
 def add_user(body: UserInput, rt: Runtime = Depends(runtime)) -> dict:
     values = {**user_values(body), "id": uid(), "created_at": utcnow()}
-    with rt.store.transaction() as db:
+    with rt.store.transaction(immediate=True) as db:
+        if "identifier" not in values:
+            for _ in range(32):
+                code = str(100000 + secrets.randbelow(900000))
+                if not db.execute("SELECT 1 FROM users WHERE identifier=?", (code,)).fetchone():
+                    values["identifier"] = code
+                    break
+            else:
+                raise HTTPException(503, "Could not allocate a user code")
         db.execute(
             "INSERT INTO users (" + ",".join(values) + ") VALUES (" + ",".join("?" for _ in values) + ")",
             tuple(values.values()),
         )
         sync_member_grants(db, values["id"], body.terminal_ids)
     rt.store.audit("user_added", values["id"])
-    return {"id": values["id"]}
+    return {"id": values["id"], "identifier": values["identifier"]}
 
 
 @router.put("/users/{user_id}")
@@ -362,8 +403,8 @@ def add_point(body: PointInput, rt: Runtime = Depends(runtime)) -> dict:
     value = {**body.model_dump(), "id": uid()}
     with rt.store.transaction() as db:
         db.execute(
-            "INSERT INTO access_points(id,name,zone_id,enabled,unlock_seconds,direction) "
-            "VALUES (:id,:name,:zone_id,:enabled,:unlock_seconds,:direction)",
+            "INSERT INTO access_points(id,name,zone_id,enabled,unlock_seconds) "
+            "VALUES (:id,:name,:zone_id,:enabled,:unlock_seconds)",
             value,
         )
         db.execute(
@@ -528,7 +569,8 @@ def delete_permission(permission_id: str, rt: Runtime = Depends(runtime)) -> dic
 async def enroll(body: EnrollmentInput, rt: Runtime = Depends(runtime)) -> dict:
     user = require_row(rt, "users", body.user_id)
     worker = rt.cameras.workers.get(body.camera_id)
-    if not worker or worker.status != "ONLINE" or body.camera_id in rt.verification.active:
+    if (not worker or worker.status != "ONLINE" or body.camera_id in rt.verification.active
+            or body.camera_id in rt.payment_cameras):
         raise HTTPException(409, "Camera unavailable or busy")
     if rt.config.mode == "production" and (
         not rt.vision.ready or worker.config["source_type"] == "synthetic"
@@ -564,7 +606,7 @@ async def revoke(user_id: str, rt: Runtime = Depends(runtime)) -> dict:
             (utcnow(), user_id),
         )
         db.execute("DELETE FROM biometric_templates WHERE user_id=?", (user_id,))
-        db.execute("UPDATE users SET hands_free=0 WHERE id=?", (user_id,))
+        db.execute("UPDATE users SET hands_free=0,face_pay=0 WHERE id=?", (user_id,))
     for session in list(rt.verification.active.values()):
         if session.user_id == user_id:
             await rt.verification.cancel_camera(session.camera_id, "Consent revoked")
@@ -731,6 +773,7 @@ def system(rt: Runtime = Depends(runtime)) -> dict:
         vision_error=rt.vision.error,
         vision=rt.vision.status(),
         inference_provider=rt.vision.provider,
+        led_display=rt.led.status() if rt.led else None,
         liveness=rt.vision.liveness.status(),
         hardware="mock",
         **rt.monitor.snapshot(),

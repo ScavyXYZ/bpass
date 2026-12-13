@@ -1,4 +1,5 @@
 .venv/
+.venv-cuda/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
@@ -12,6 +13,7 @@ models/*.part
 artifacts/
 .npm-cache/
 firmware/.pio/
+firmware/led/.pio/
 firmware/include/secrets.h
 .env.*
 !.env.example

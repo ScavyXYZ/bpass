@@ -1,6 +1,15 @@
 'use strict';
 const $ = s => document.querySelector(s);
-const camera = new URLSearchParams(location.search).get('camera');
+const query = new URLSearchParams(location.search);
+const camera = query.get('camera');
+if(query.get('from')==='cams'){
+ $('#back').href='/console/?tab=cams';
+ $('#back').textContent='← Камери';
+}else if(query.get('monitor')){
+ $('#back').href='/console/?tab=points&monitor='+encodeURIComponent(query.get('monitor'));
+ $('#back').textContent='← До перегляду';
+}
+$('#signin').href=$('#back').href;
 const canvas = $('canvas'), ctx = canvas.getContext('2d');
 const icons = {
  ready:'M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5M12 9v6M9 12h6',
@@ -32,6 +41,12 @@ $('#sound').onclick=async()=>{
  $('#waves').setAttribute('d',enable?'M16 8q4 4 0 8m3-11q7 7 0 14':'M16 9l6 6m0-6-6 6');
 };
 $('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+document.addEventListener('fullscreenchange',()=>{
+ const label=document.fullscreenElement?'Згорнути':'На весь екран';
+ $('#full span').textContent=label;
+ $('#full').title=label;
+ $('#full').setAttribute('aria-label',label);
+});
 function tone(ok){
  if(audio?.state!=='running'||performance.now()-lastTone<1300)return;
  lastTone=performance.now();
@@ -49,7 +64,7 @@ function show(key){
  if((kind==='ok'||kind==='no')&&document.body.dataset.tone!==kind)tone(kind==='ok');
  previous=key;document.body.dataset.tone=kind;
  $('#mark').setAttribute('d',icons[kind]);$('h1').textContent=title;$('p').textContent=tip;
- $('a').hidden=key!=='LOGIN';
+ $('#signin').hidden=key!=='LOGIN';
 }
 function draw(img,box){
  const w=canvas.width=canvas.clientWidth,h=canvas.height=canvas.clientHeight;

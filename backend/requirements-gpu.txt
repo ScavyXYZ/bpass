@@ -1,3 +1,3 @@
-# Install base requirements first, then remove onnxruntime before installing this file.
-# Do not keep CPU and GPU distributions together. CUDA/cuDNN must match provider docs.
-onnxruntime-gpu>=1.20,<2
+-r requirements-base.txt
+# Install in a separate environment with CUDA 13 and cuDNN 9 libraries.
+onnxruntime-gpu==1.32.0

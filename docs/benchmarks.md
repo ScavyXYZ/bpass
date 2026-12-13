@@ -19,3 +19,13 @@ GPU utilization/VRAM are machine-wide `nvidia-smi` samples, not memory allocated
 The first run measured roughly 21.3 capture FPS because relative Event waits accumulated Windows timer rounding. Using an absolute frame deadline removed that drift. Capture rates near 30 FPS do not imply 30 FPS in the browser: preview polling is deliberately lower and JPEG/browser scheduling introduces additional delay.
 
 The 4-camera synthetic target passed the 500 ms demo latency goal in this run. The 16-camera p95 exceeded it. This does not establish production face-verification performance. JPEG encoding plus synchronous SQLite writes are likely scaling contributors; profile them with `python -m cProfile -o artifacts/benchmark.prof benchmarks/run.py --seconds 10 --cameras 16` before further optimization. No long-duration stability guarantee or 1080p result is claimed.
+
+## Пошук серед 5 000 шаблонів
+
+```powershell
+.\.venv\Scripts\python.exe benchmarks\gallery_5000.py
+```
+
+Тест працює з готовими синтетичними векторами та перевіркою версії галереї SQLite. Для оцінки реальної затримки окремо виміряйте час від появи людини в кадрі до рішення за одночасної роботи всіх потрібних камер.
+
+13 грудня 2026 року за 500 пошуків медіана становила 1,95 мс, 95-й перцентиль — 2,81 мс. Побудова матриці тривала 116,1 мс. Це один локальний прогін паралельно з іншими тестами.

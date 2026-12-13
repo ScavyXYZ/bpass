@@ -6,6 +6,19 @@ from app.core.config import Config
 from app.main import create_app
 
 
+def test_auto_code_retries_collision_and_survives_edit(client, monkeypatch):
+    codes = iter([123456, 123456, 234567])
+    monkeypatch.setattr("app.api.routes.secrets.randbelow", lambda limit: next(codes))
+    for expected in ("223456", "334567"):
+        response = client.post("/api/users", json={"name": "Same name"})
+        assert response.status_code == 201
+        user = response.json()
+        assert user["identifier"] == expected
+        assert client.put("/api/users/" + user["id"], json={"name": "Updated"}).is_success
+        stored = client.app.state.runtime.store.one("SELECT identifier FROM users WHERE id=?", (user["id"],))
+        assert stored["identifier"] == expected
+
+
 def test_enrollment_waits_for_good_frames_and_can_cancel(client, monkeypatch):
     from app.vision.engine import Observation
 

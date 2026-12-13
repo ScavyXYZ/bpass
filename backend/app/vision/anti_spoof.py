@@ -9,6 +9,7 @@ import numpy as np
 from app.core.config import Config
 from app.vision.assets import MINIFAS_V1SE, MINIFAS_V2, validate_asset
 from app.vision.liveness import LivenessAssessment, LivenessProvider, UnavailableLiveness
+from app.vision.runtime import create_session
 
 logger = logging.getLogger(__name__)
 
@@ -50,29 +51,18 @@ def classify(logits: list[np.ndarray], threshold: float) -> LivenessAssessment:
 
 
 class MiniFASLiveness:
-    def __init__(self, v2: Path, v1se: Path, threshold: float = 0.9):
-        import onnxruntime as ort
-
+    def __init__(
+        self,
+        v2: Path,
+        v1se: Path,
+        threshold: float = 0.9,
+        device: str = "auto",
+        directory: Path | None = None,
+    ):
         hashes = [validate_asset(v2, MINIFAS_V2), validate_asset(v1se, MINIFAS_V1SE)]
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 1
-        options.inter_op_num_threads = 1
-        options.log_severity_level = 3
-        # Tiny CPU PAD models avoid competing with a GPU embedding pipeline.
-        self.sessions = [
-            ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
-            for path in (v2, v1se)
-        ]
+        self.sessions = [create_session(path, device, directory, 80, 3) for path in (v2, v1se)]
         self.threshold = threshold
         self.model_id = "minifas-ensemble:" + ":".join(hashes)
-        for session in self.sessions:
-            if session.get_inputs()[0].type != "tensor(float)":
-                raise ValueError("Unsupported liveness input type")
-            result = session.run(None, {session.get_inputs()[0].name: np.zeros((1, 3, 80, 80), np.float32)})[
-                0
-            ]
-            if result.size != 3 or not np.isfinite(result).all():
-                raise ValueError("Invalid liveness model warmup output")
 
     def assess(self, frame: np.ndarray, box: list[int] | None = None) -> LivenessAssessment:
         if box is None:
@@ -93,7 +83,7 @@ class MiniFASLiveness:
     def status(self) -> dict:
         return dict(
             available=True,
-            provider="CPUExecutionProvider",
+            provider=" / ".join(dict.fromkeys(s.get_providers()[0] for s in self.sessions)),
             model_id=self.model_id,
             threshold=self.threshold,
             error=None,
@@ -106,7 +96,13 @@ def load_liveness(config: Config) -> LivenessProvider:
     if not config.liveness_v2.is_file() or not config.liveness_v1se.is_file():
         return UnavailableLiveness()
     try:
-        return MiniFASLiveness(config.liveness_v2, config.liveness_v1se, config.liveness_threshold)
+        return MiniFASLiveness(
+            config.liveness_v2,
+            config.liveness_v1se,
+            config.liveness_threshold,
+            config.device,
+            config.cuda_dll_dir,
+        )
     except Exception as exc:
         logger.exception("liveness_models_not_ready")
         return UnavailableLiveness(f"Liveness loading failed: {exc}")

@@ -117,7 +117,7 @@ class CameraWorker:
                     self.errors += 1
                     self.buffer.clear()
                     logger.warning("camera_capture_failed", extra={"camera_id": self.config["id"]})
-                    if capture:
+                    if capture is not None:
                         capture.release()
                         capture = None
                     self.stop_signal.wait(self.config["reconnect_timeout"])
@@ -126,7 +126,7 @@ class CameraWorker:
                 deadline = max(deadline + 1 / self.config["capture_fps"], time.monotonic())
                 self.stop_signal.wait(max(0, deadline - time.monotonic()))
         finally:
-            if capture:
+            if capture is not None:
                 capture.release()
 
     def jpeg(self) -> bytes | None:
