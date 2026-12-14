@@ -144,6 +144,43 @@ function terminals(){
  $('#filter').innerHTML=admin()?'<p class="steps">Створіть термінал, призначте камеру й перевірте відео. Доступ надається в розділі «Користувачі».</p>':
   '<p class="steps">Натисніть «Перегляд», щоб бачити вхід наживо. Термінали та камери налаштовує адміністратор.</p>';
 }
+function readiness(){
+ const saved=Number(sessionStorage.getItem('bpass.expectedCameras'));
+ const expected=[3,4].includes(saved)?saved:3;
+ dialog('Перевірка стенда',`<p>Перед показом підключіть телефони до Iriun. Каса використовує окрему камеру.</p>
+  <label>Камер на стенді<select id="expected-cameras"><option value="3" ${expected===3?'selected':''}>3</option><option value="4" ${expected===4?'selected':''}>4</option></select></label>
+  <label class="check"><input type="checkbox" id="check-controller">Перевіряти контролер</label>
+  <button type="button" id="refresh-readiness">Перевірити ще раз</button>
+  <div id="readiness-report" role="status" aria-live="polite"></div>`);
+ const report=$('#readiness-report'),refresh=$('#refresh-readiness');
+ const controller=new AbortController();
+ let generation=0;
+ modal.addEventListener('close',()=>controller.abort(),{once:true});
+ async function load(){
+  const request=++generation;
+  refresh.disabled=true;
+  report.textContent='Перевіряємо камери, моделі та профілі…';
+  const count=$('#expected-cameras').value;
+  const led=$('#check-controller').checked;
+  sessionStorage.setItem('bpass.expectedCameras',count);
+  try{
+   const r=await api('/system/readiness?expected_cameras='+count+'&require_led='+led,'GET',undefined,controller.signal);
+   if(!report.isConnected||request!==generation)return;
+   report.innerHTML=`<h3 class="${r.ready?'in':'out'}">${r.ready?'Автоматичні перевірки пройдено':'Стенд потребує підготовки'}</h3>
+    <p class="muted">${r.mode==='demo'?'Режим симуляції. Розпізнавання людей не перевіряється.':'Реальні моделі. Прохід і покупку перевірте особисто перед показом.'}</p>
+    <ul class="readiness-list">${r.checks.map(c=>`<li><b class="${c.ok?'in':'out'}">${c.ok?'✓':c.required?'!':'○'} ${e(c.label)}</b><small>${e(c.detail)}</small></li>`).join('')}</ul>
+    <small>Стан на ${new Date(r.checked_at*1000).toLocaleTimeString('uk-UA')}</small>`;
+  }catch(err){
+   if(controller.signal.aborted||request!==generation)return;
+   if(err.status===401){fail(err);return}
+   report.textContent='Не вдалося перевірити стенд. Перевірте з’єднання й повторіть спробу.';
+  }finally{if(request===generation)refresh.disabled=false}
+ }
+ refresh.onclick=load;
+ $('#expected-cameras').onchange=load;
+ $('#check-controller').onchange=load;
+ load();
+}
 function demoPassage(cameras,signal){
  const host=$('#demo-passage');
  if(!host)return;
@@ -290,7 +327,7 @@ async function render(){
    btn(k,labels[k]).replace('<button',k===tab?'<button aria-current="page"':'<button')).join('');
  root.innerHTML=`<header><a class="home" aria-label="bpass — на головну" href="?tab=${user.role_id==='viewer'?'cams':'log'}">${logo}</a>
  <nav aria-label="Розділи">${links}</nav>
- <div class="account">${demo?'<span class="demo-badge">Демо</span>':''}${btn('logout','Вийти','','plain')}</div></header>
+ <div class="account">${demo?'<span class="demo-badge">Демо</span>':''}${user.role_id!=='viewer'?btn('readiness','Перевірка стенда','','plain'):''}${btn('logout','Вийти','','plain')}</div></header>
  <main><div class="bar"><h1>${title}</h1>${stationId?btn('payments','← До каси'):admin()&&add[tab]?btn(add[tab][0],'+ '+add[tab][1],'','primary'):''}</div>
  <div id="filter"></div><div id="content" aria-busy="true"></div></main>`;
  const action=$('main .bar .primary');
@@ -519,6 +556,7 @@ document.addEventListener('click',async ev=>{
  try{
  if(Object.hasOwn(labels,a))await navigate(a);
  else if(a==='retry')await visit();
+ else if(a==='readiness')readiness();
  else if(a==='logout'){await api('/auth/logout','POST');login()}
  else if(a==='close')modal.close();
  else if(a==='credit'&&admin())topUp(people.find(u=>u.id===id),dialog,toast);

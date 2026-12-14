@@ -38,6 +38,7 @@ from app.api.schemas import (
 from app.core.security import password_hash, password_matches, token_digest
 from app.database.store import uid, utcnow
 from app.services.runtime import Runtime
+from app.services.readiness import showcase_readiness
 
 router = APIRouter(prefix="/api")
 router.include_router(payment_router)
@@ -787,6 +788,15 @@ def system(rt: Runtime = Depends(runtime)) -> dict:
 @router.get("/system/audit", dependencies=[Depends(administrator)])
 def audit(rt: Runtime = Depends(runtime)) -> list[dict]:
     return rt.store.all("SELECT * FROM system_events ORDER BY created_at DESC LIMIT 200")
+
+
+@router.get("/system/readiness", dependencies=[Depends(operator)])
+async def readiness(
+    expected_cameras: int = Query(default=3, ge=1, le=64),
+    require_led: bool = False,
+    rt: Runtime = Depends(runtime),
+) -> dict:
+    return await showcase_readiness(rt, expected_cameras, require_led)
 
 
 @router.get("/settings", dependencies=[Depends(administrator)])

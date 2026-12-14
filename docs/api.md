@@ -60,3 +60,13 @@ Use `checkout: true` with `access_point_id: null` for a dedicated camera. Member
 | `GET /api/payments` | Operator | Latest 50 entries, newest first |
 
 Inspect `kind` on the receipt. Only `paid` means a successful purchase. `insufficient` records an unchanged balance. Credits use `credit`. Unsuccessful face recognition creates no financial entry.
+
+## Перевірка демонстраційного стенда
+
+`GET /api/system/readiness?expected_cameras=3&require_led=false` доступний адміністратору й оператору.
+`expected_cameras` — від 1 до 64; `require_led=true` вимагає контролер навіть без налаштованого порту.
+Заданий LED-порт також робить контролер обов’язковим. Відповідь 200 містить `ready`, `mode`,
+`checked_at` (Unix time) та `checks` із полями `id`, `label`, `ok`, `detail`, `required`.
+`ready=false` означає, що хоча б одна обов’язкова перевірка не пройшла.
+Перевірка лише читає стан і галереї: не реєструє людей, не списує баланс і не відкриває замки.
+Фізична працездатність і точність біометрії перевіряються окремо.
