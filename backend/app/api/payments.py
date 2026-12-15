@@ -199,6 +199,8 @@ async def charge(
     if camera in rt.payment_cameras or camera in rt.verification.active:
         raise HTTPException(409, "Камера зайнята")
     rt.payment_cameras.add(camera)
+    if rt.led:
+        rt.led.payment_started(camera)
     try:
         member, _, revision = await identify(rt, body, worker, request)
         current = user_from_token(rt, request.cookies.get("facepass_session"))
@@ -210,6 +212,13 @@ async def charge(
             or worker.status != "ONLINE"
         ):
             raise HTTPException(409, "Операцію скасовано")
-        return record(rt.store, body, actor["id"], member, revision=revision)
+        receipt = record(rt.store, body, actor["id"], member, revision=revision)
+        if rt.led:
+            rt.led.payment_result(camera, receipt["kind"] == "paid")
+        return receipt
+    except (Exception, asyncio.CancelledError):
+        if rt.led:
+            rt.led.payment_result(camera, False)
+        raise
     finally:
         rt.payment_cameras.discard(camera)

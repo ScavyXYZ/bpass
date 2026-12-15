@@ -29,6 +29,47 @@ def setup_checkout(client):
     return camera, member
 
 
+def test_checkout_led_tracks_committed_payment_and_not_receipt_retries(client):
+    from app.hardware.led import LedDisplay
+
+    cam, user = setup_checkout(client)
+    rt = client.app.state.runtime
+    rt.led = LedDisplay("unused", [], checkout_camera=cam)
+    assert client.post("/api/payments/credit/" + user, json=operation(1250)).is_success
+    payment = operation(camera_id=cam, demo_user=user)
+    assert client.post("/api/payments/charge", json=payment).json()["kind"] == "paid"
+    assert rt.led.checkout_state() == "G"
+    deadline = rt.led.payment_until
+    assert client.post("/api/payments/charge", json=payment).json()["kind"] == "paid"
+    assert rt.led.payment_until == deadline
+    rt.led.payment_until -= 4
+    assert client.post("/api/payments/charge", json=payment).is_success
+    assert rt.led.checkout_state() == "-"  # Historical receipts do not replay green.
+    assert client.post("/api/payments/charge", json=operation(1, camera_id=cam, demo_user=user)).json()["kind"] == "insufficient"
+    assert rt.led.checkout_state() == "R"
+    assert not rt.hardware.mock.commands
+
+
+def test_checkout_led_clears_previous_success_and_marks_failed_identification(client, monkeypatch):
+    from fastapi import HTTPException
+    from app.hardware.led import LedDisplay
+
+    cam, user = setup_checkout(client)
+    rt = client.app.state.runtime
+    rt.led = LedDisplay("unused", [], checkout_camera=cam)
+    rt.led.payment_result(cam, True)
+
+    async def failure(*args):
+        assert rt.led.checkout_state() == "-"
+        raise HTTPException(409, "Not recognized")
+
+    monkeypatch.setattr("app.api.payments.identify", failure)
+    assert client.post("/api/payments/charge", json=operation(camera_id=cam, demo_user=user)).status_code == 409
+    assert rt.led.checkout_state() == "R"
+    assert not rt.store.all("SELECT * FROM wallet_entries")
+    assert not rt.hardware.mock.commands
+
+
 def test_checkout_and_insufficient_funds(client):
     cam, user = setup_checkout(client)
     credit = operation(1250)

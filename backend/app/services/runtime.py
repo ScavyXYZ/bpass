@@ -48,7 +48,7 @@ class Runtime:
         self.led = None
         if config.led_port:
             points = resolve_points(self.store, config.led_points, config.mode)
-            self.led = LedDisplay(config.led_port, points)
+            self.led = LedDisplay(config.led_port, points, checkout_camera=config.led_checkout_camera)
 
     async def start(self) -> None:
         lanes = []

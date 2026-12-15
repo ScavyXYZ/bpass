@@ -52,6 +52,7 @@ Pydantic Settings reads `.env` and `FACEPASS_*` environment variables. Paths are
 | `FACEPASS_SESSION_MINUTES` | `60` | Absolute login lifetime; 1–1440 |
 | `FACEPASS_RETENTION_DAYS` | `30` | Initial event retention; 1–3650 |
 | `FACEPASS_MAX_CAMERAS` | `16` | Hard configuration limit; 1–64 |
+| `FACEPASS_LED_CHECKOUT_CAMERA` | absent | Checkout camera ID; channel 5 shows green for paid, red for failed, then off after 3 seconds. Needs classic ESP32 and at most 4 terminal LED channels. |
 | `FACEPASS_SIMILARITY_THRESHOLD` | `0.45` | SFace cosine threshold; requires local validation |
 | `FACEPASS_DETECTOR` | `models/face_detection_yunet_2023mar.onnx` | Local detection model |
 | `FACEPASS_RECOGNIZER` | `models/face_recognition_sface_2021dec.onnx` | Local embedding model |

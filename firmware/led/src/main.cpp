@@ -1,7 +1,9 @@
 #include <Arduino.h>
 #include <cstring>
 
-// Active-high external LEDs. No relay or motor outputs.
+// Active-high external LEDs. Classic ESP32: channels 1-4 are entrances;
+// channel 5 displays the checkout result (G = paid, R = failed, - = idle).
+// No relay or motor outputs. Payment and access decisions remain on the host.
 namespace {
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
 // SuperMini: leave GPIO18/19 for native USB. GPIO8 drives the onboard LED.

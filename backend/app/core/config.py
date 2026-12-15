@@ -12,6 +12,7 @@ class Config(BaseSettings):
     cuda_dll_dir: Path | None = None
     led_port: str | None = None
     led_points: list[str] = Field(default_factory=list, max_length=5)
+    led_checkout_camera: str | None = None
     data_dir: Path = Path("data")
     admin_password: str | None = None
     detector: Path = Path("models/face_detection_yunet_2023mar.onnx")
@@ -33,6 +34,8 @@ class Config(BaseSettings):
 
     @model_validator(mode="after")
     def load_participants(self):
+        if self.led_checkout_camera and len(self.led_points) > 4:
+            raise ValueError("Checkout indication uses channel 5; select up to four terminal channels")
         if self.turnstile_file:
             lines = self.turnstile_file.read_text(encoding="utf-8-sig").splitlines()
             self.turnstile_users = list(dict.fromkeys(line.strip() for line in lines if line.strip()))

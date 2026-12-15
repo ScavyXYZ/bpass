@@ -50,6 +50,7 @@ def main(argv=None):
         data_dir=args.data_dir.resolve(), turnstile_users=[], turnstile_file=None,
         led_port=args.led_port,
         led_points=[f"showcase-door-{i}" for i in range(1, len(args.usb or []))],
+        led_checkout_camera=f"showcase-cam-{len(args.usb)}" if args.usb else None,
     )
     engine = VisionEngine(config)
     if not engine.ready or not engine.liveness.status()["available"]:

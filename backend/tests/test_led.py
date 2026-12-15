@@ -51,6 +51,39 @@ def test_five_channel_configuration_limit():
     assert len(Config(led_points=list("abcde"), _env_file=None).led_points) == 5
     with pytest.raises(ValueError):
         Config(led_points=list("abcdef"), _env_file=None)
+    with pytest.raises(ValueError):
+        Config(led_points=list("abcde"), led_checkout_camera="checkout", _env_file=None)
+
+
+def test_checkout_channel_is_independent_of_door_state_and_expires():
+    hardware = MockController()
+    points = list("abcd")
+    workers = [SimpleNamespace(config={"access_point_id": p}, status="ONLINE") for p in points]
+    cashier = SimpleNamespace(
+        config={"id": "cashier", "access_point_id": None, "checkout": True}, status="ONLINE"
+    )
+    workers.append(cashier)
+    display = led.LedDisplay("fake", points, checkout_camera="cashier")
+
+    def frame():
+        return led.encode_frame(points, hardware, workers, checkout_camera="cashier",
+                                checkout_state=display.checkout_state())
+
+    assert frame() == b"BP1:RRRR-\n"
+    display.payment_result("another-camera", True)
+    assert frame() == b"BP1:RRRR-\n"
+    display.payment_result("cashier", True)
+    assert frame() == b"BP1:RRRRG\n"
+    display.payment_started("cashier")
+    assert frame() == b"BP1:RRRR-\n"
+    display.payment_result("cashier", False)
+    assert frame() == b"BP1:RRRRR\n"
+    display.payment_until -= 4
+    assert frame() == b"BP1:RRRR-\n"
+    display.payment_result("cashier", True)
+    cashier.status = "OFFLINE"
+    assert frame() == b"BP1:RRRR-\n"
+    assert not hardware.commands
 
 
 def wait_for(predicate):

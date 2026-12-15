@@ -29,9 +29,12 @@ def resolve_points(store, names, mode):
     return points
 
 
-def encode_frame(points, hardware, workers):
+def encode_frame(points, hardware, workers, *, checkout_camera=None, checkout_state="-"):
     if len(points) > 5:
         raise ValueError("LED display supports up to five terminals")
+    if checkout_camera and len(points) > 4:
+        raise ValueError("Checkout indication needs channel 5")
+    workers = list(workers)
     active = {w.config["access_point_id"] for w in workers if w.status == "ONLINE"}
     channels = []
     for point in points:
@@ -40,21 +43,46 @@ def encode_frame(points, hardware, workers):
             channels.append("-")
         else:
             channels.append("G" if state["state"] == "UNLOCKED" else "R")
+    if checkout_camera:
+        available = any(
+            w.config.get("id") == checkout_camera and w.config.get("checkout") and w.status == "ONLINE"
+            for w in workers
+        )
+        channels.extend("-" * (4 - len(channels)))
+        channels.append(checkout_state if available else "-")
     return ("BP1:" + "".join(channels).ljust(4, "-") + "\n").encode("ascii")
 
 
 class LedDisplay:
-    def __init__(self, port, points):
+    def __init__(self, port, points, *, checkout_camera=None):
         if len(points) > 5:
             raise ValueError("LED display supports up to five terminals")
+        if checkout_camera and len(points) > 4:
+            raise ValueError("Checkout indication needs channel 5")
         self.port = port
         self.points = points
+        self.checkout_camera = checkout_camera
+        self.payment_state = "-"
+        self.payment_until = 0.0
         self.connected = False
         self.stop = threading.Event()
         self.latest = (0.0, b"")
 
     def status(self):
-        return {"connected": self.connected, "terminals": self.points}
+        return {"connected": self.connected, "terminals": self.points,
+                "checkout_camera": self.checkout_camera, "checkout_state": self.checkout_state()}
+
+    def checkout_state(self):
+        return self.payment_state if time.monotonic() < self.payment_until else "-"
+
+    def payment_started(self, camera):
+        if camera == self.checkout_camera:
+            self.payment_state, self.payment_until = "-", 0.0
+
+    def payment_result(self, camera, paid):
+        if camera == self.checkout_camera:
+            self.payment_state = "G" if paid else "R"
+            self.payment_until = time.monotonic() + 3
 
     async def run(self, hardware, cameras):
         # Only the serial thread owns the port. Never queue old grants for replay.
@@ -62,7 +90,10 @@ class LedDisplay:
         thread.start()
         try:
             while True:
-                frame = encode_frame(self.points, hardware, cameras.workers.values())
+                frame = encode_frame(
+                    self.points, hardware, cameras.workers.values(),
+                    checkout_camera=self.checkout_camera, checkout_state=self.checkout_state(),
+                )
                 self.latest = (time.monotonic(), frame)
                 await asyncio.sleep(0.1)
         finally:
@@ -87,7 +118,8 @@ class LedDisplay:
                             link.write(frame)
                         self.stop.wait(0.05)
                     if self.connected:
-                        link.write(("BP1:" + "-" * max(4, len(self.points)) + "\n").encode("ascii"))
+                        count = 5 if self.checkout_camera else max(4, len(self.points))
+                        link.write(("BP1:" + "-" * count + "\n").encode("ascii"))
             except (OSError, ValueError) as exc:
                 if not warned:
                     logger.warning("LED display %s unavailable: %s", self.port, exc)
