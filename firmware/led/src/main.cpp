@@ -9,12 +9,14 @@ constexpr uint8_t onboard = 8;
 constexpr uint8_t red[] = {4, 6, 0, 3};
 constexpr uint8_t green[] = {5, 7, 1, 10};
 #else
-constexpr uint8_t red[] = {18, 21, 25, 32};
-constexpr uint8_t green[] = {19, 22, 26, 33};
+constexpr uint8_t red[] = {18, 23, 13, 14, 16};
+constexpr uint8_t green[] = {19, 5, 12, 27, 17};
 #endif
+constexpr size_t channels = sizeof(red) / sizeof(red[0]);
+static_assert(channels == sizeof(green) / sizeof(green[0]), "Each channel needs a red and green pin");
 constexpr uint32_t timeoutMs = 1000;
-char states[4] = {'-', '-', '-', '-'};
-char line[8];  // BP1:GR-- followed by LF
+char states[channels];
+char line[4 + channels];  // BP1: plus four legacy or five channel states, followed by LF.
 size_t used = 0;
 bool overflow = false;
 uint32_t receivedAt = 0;
@@ -27,19 +29,23 @@ void consume(char c, uint32_t now) {
         else overflow = true;
         return;
     }
-    bool valid = !overflow && used == sizeof(line) && memcmp(line, "BP1:", 4) == 0;
+    const size_t length = used;
+    bool valid = !overflow && length >= 8 && length <= sizeof(line) && memcmp(line, "BP1:", 4) == 0;
     used = 0;
     overflow = false;
-    for (size_t i = 4; valid && i < sizeof(line); ++i) {
+    for (size_t i = 4; valid && i < length; ++i) {
         valid = line[i] == 'G' || line[i] == 'R' || line[i] == '-';
     }
     if (!valid) return;
-    bool changed = !online || memcmp(states, line + 4, sizeof(states)) != 0;
-    memcpy(states, line + 4, sizeof(states));
+    char next[channels];
+    memset(next, '-', sizeof(next));
+    memcpy(next, line + 4, length - 4);
+    bool changed = !online || memcmp(states, next, sizeof(states)) != 0;
+    memcpy(states, next, sizeof(states));
     receivedAt = now;
     online = true;
     if (changed) {
-        char ack[] = "LED:----";
+        char ack[4 + channels + 1] = "LED:";
         memcpy(ack + 4, states, sizeof(states));
         Serial.println(ack);
     }
@@ -62,6 +68,7 @@ void display(uint32_t now) {
 }  // namespace
 
 void setup() {
+    memset(states, '-', sizeof(states));
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
     pinMode(onboard, OUTPUT);
     digitalWrite(onboard, HIGH);

@@ -3,13 +3,12 @@
 import json
 import sqlite3
 
-from app.database.seed import seed
 from app.database.store import Store
 
 
 def prepare_showcase(config, usb_indices):
-    if len(usb_indices) not in (3, 4) or len(set(usb_indices)) != len(usb_indices):
-        raise ValueError("Choose 3 or 4 different USB indices; the last camera is the checkout.")
+    if len(usb_indices) not in (3, 4, 5) or len(set(usb_indices)) != len(usb_indices):
+        raise ValueError("Choose 3, 4 or 5 different USB indices; the last camera is the checkout.")
     if any(index < 0 or index > 999 for index in usb_indices):
         raise ValueError("USB indices must be between 0 and 999.")
     if config.mode != "production" or not config.prototype:
@@ -30,7 +29,6 @@ def prepare_showcase(config, usb_indices):
             )
         return False
     store = Store(path)
-    seed(store, config)
     with store.transaction() as db:
         for channel, index in enumerate(usb_indices, 1):
             checkout = channel == len(usb_indices)

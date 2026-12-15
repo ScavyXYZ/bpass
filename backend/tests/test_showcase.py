@@ -14,7 +14,7 @@ def config_for(directory):
     )
 
 
-@pytest.mark.parametrize("indices", [[0, 1, 2], [1, 3, 5, 7]])
+@pytest.mark.parametrize("indices", [[0, 1, 2], [1, 3, 5, 7], [1, 2, 3, 4, 0]])
 def test_showcase_has_dedicated_checkout_and_distinct_usb_sources(tmp_path, indices):
     config = config_for(tmp_path)
     assert prepare_showcase(config, indices)
@@ -27,6 +27,7 @@ def test_showcase_has_dedicated_checkout_and_distinct_usb_sources(tmp_path, indi
     assert len(store.all("SELECT * FROM access_points")) == len(indices) - 1
     assert {h["kind"] for h in store.all("SELECT * FROM hardware_devices")} == {"mock"}
     assert not store.all("SELECT * FROM users WHERE role_id='member'")
+    assert not store.all("SELECT * FROM users")  # Account setup is deferred to the interactive launcher.
     assert not store.all("PRAGMA foreign_key_check")
 
 
@@ -56,7 +57,7 @@ def test_existing_unrelated_database_is_not_modified(tmp_path):
     assert path.read_bytes() == original
 
 
-@pytest.mark.parametrize("indices", [[0, 0, 1], [0, 1], [0, 1, 2, 3, 4], [-1, 1, 2], [0, 1, 1000]])
+@pytest.mark.parametrize("indices", [[0, 0, 1], [0, 1], [0, 1, 2, 3, 4, 5], [-1, 1, 2], [0, 1, 1000]])
 def test_invalid_topology_never_creates_data(tmp_path, indices):
     config = config_for(tmp_path)
     with pytest.raises(ValueError):

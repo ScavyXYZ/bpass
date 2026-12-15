@@ -146,9 +146,10 @@ function terminals(){
 }
 function readiness(){
  const saved=Number(sessionStorage.getItem('bpass.expectedCameras'));
- const expected=[3,4].includes(saved)?saved:3;
+ const online=cams.filter(c=>c.enabled).length;
+ const expected=[3,4,5].includes(saved)?saved:[3,4,5].includes(online)?online:3;
  dialog('Перевірка стенда',`<p>Перед показом підключіть телефони до Iriun. Каса використовує окрему камеру.</p>
-  <label>Камер на стенді<select id="expected-cameras"><option value="3" ${expected===3?'selected':''}>3</option><option value="4" ${expected===4?'selected':''}>4</option></select></label>
+  <label>Камер на стенді<select id="expected-cameras">${[3,4,5].map(n=>`<option value="${n}" ${expected===n?'selected':''}>${n}</option>`).join('')}</select></label>
   <label class="check"><input type="checkbox" id="check-controller">Перевіряти контролер</label>
   <button type="button" id="refresh-readiness">Перевірити ще раз</button>
   <div id="readiness-report" role="status" aria-live="polite"></div>`);

@@ -35,4 +35,19 @@ int main() {
     assert(!pins[green[1]]);
     send("BP1:----\n");
     assert(!pins[red[0]] && !pins[green[0]]);
+#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+    assert(red[0] == 18 && green[0] == 19);
+    assert(red[1] == 23 && green[1] == 5);
+    assert(red[2] == 13 && green[2] == 12);
+    assert(red[3] == 14 && green[3] == 27);
+    assert(red[4] == 16 && green[4] == 17);
+    send("BP1:RRRRG\n");
+    assert(pins[17] && !pins[16]);
+    send("BP1:RRRRR\n");
+    assert(!pins[17] && pins[16]);
+    send("BP1:RRRRG\n");
+    // A legacy four-channel server clears the fifth channel rather than retaining a grant.
+    send("BP1:RRRR\n");
+    assert(!pins[17] && !pins[16]);
+#endif
 }

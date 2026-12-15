@@ -14,6 +14,8 @@ HELLO = b"BPASS-LED/1"
 def resolve_points(store, names, mode):
     if not names:
         names = [f"door-{i}" for i in range(1, 5)] if mode == "demo" else ["webcam-door"]
+    if len(names) > 5:
+        raise ValueError("LED display supports up to five terminals")
     points = []
     for name in names:
         rows = store.all(
@@ -28,6 +30,8 @@ def resolve_points(store, names, mode):
 
 
 def encode_frame(points, hardware, workers):
+    if len(points) > 5:
+        raise ValueError("LED display supports up to five terminals")
     active = {w.config["access_point_id"] for w in workers if w.status == "ONLINE"}
     channels = []
     for point in points:
@@ -41,6 +45,8 @@ def encode_frame(points, hardware, workers):
 
 class LedDisplay:
     def __init__(self, port, points):
+        if len(points) > 5:
+            raise ValueError("LED display supports up to five terminals")
         self.port = port
         self.points = points
         self.connected = False
@@ -81,7 +87,7 @@ class LedDisplay:
                             link.write(frame)
                         self.stop.wait(0.05)
                     if self.connected:
-                        link.write(b"BP1:----\n")
+                        link.write(("BP1:" + "-" * max(4, len(self.points)) + "\n").encode("ascii"))
             except (OSError, ValueError) as exc:
                 if not warned:
                     logger.warning("LED display %s unavailable: %s", self.port, exc)

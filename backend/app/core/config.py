@@ -11,7 +11,7 @@ class Config(BaseSettings):
     device: Literal["auto", "cpu", "cuda"] = "auto"
     cuda_dll_dir: Path | None = None
     led_port: str | None = None
-    led_points: list[str] = Field(default_factory=list, max_length=4)
+    led_points: list[str] = Field(default_factory=list, max_length=5)
     data_dir: Path = Path("data")
     admin_password: str | None = None
     detector: Path = Path("models/face_detection_yunet_2023mar.onnx")

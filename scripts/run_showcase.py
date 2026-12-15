@@ -1,8 +1,9 @@
-"""Real Iriun/USB showcase: 2–3 entrances and one separate checkout, in its own workspace."""
+"""Real Iriun/USB showcase: 2–4 entrances and one separate checkout, in its own workspace."""
 
 import argparse
 import getpass
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -12,7 +13,8 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--usb", nargs="+", type=int, help="3 or 4 USB indices; last one is the checkout")
+    parser.add_argument("--usb", nargs="+", type=int, help="3 to 5 USB indices; last one is the checkout")
+    parser.add_argument("--configure-only", action="store_true", help="Prepare camera settings without opening devices or creating an account")
     parser.add_argument("--list-devices", action="store_true", help="List USB devices without opening video")
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data" / "showcase")
     parser.add_argument("--port", type=int, default=8001)
@@ -35,10 +37,10 @@ def main(argv=None):
     if not 1 <= args.port <= 65535:
         parser.error("Port must be between 1 and 65535.")
     if not args.check and (
-        not args.usb or len(args.usb) not in (3, 4) or len(set(args.usb)) != len(args.usb)
+        not args.usb or len(args.usb) not in (3, 4, 5) or len(set(args.usb)) != len(args.usb)
         or any(i < 0 or i > 999 for i in args.usb)
     ):
-        parser.error("Pass 3 or 4 different USB indices: --usb 0 1 2 (last camera is the checkout).")
+        parser.error("Pass 3 to 5 different USB indices: --usb 0 1 2 (last camera is the checkout).")
     os.chdir(ROOT)
     from app.core.config import Config
     from app.vision.engine import VisionEngine
@@ -58,11 +60,6 @@ def main(argv=None):
     del engine
     if args.check:
         return 0
-    if not (config.directory / "facepass.sqlite3").exists() and not config.admin_password:
-        password = getpass.getpass("Create showcase administrator password (12+ characters): ")
-        if len(password) < 12:
-            parser.error("Password must contain at least 12 characters.")
-        config.admin_password = password
     from app.services.showcase import prepare_showcase
 
     try:
@@ -72,6 +69,16 @@ def main(argv=None):
     print("New showcase configured." if created else "Existing showcase retained; no profiles or balances reset.")
     print(f"Workspace: {config.directory}")
     print(f"Checkout: USB {args.usb[-1]}. Entrance cameras: {', '.join(map(str, args.usb[:-1]))}.")
+    if args.configure_only:
+        print("Camera settings saved. No cameras opened and no account created. Run without --configure-only to start.")
+        return 0
+    with sqlite3.connect((config.directory / "facepass.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+        admin = db.execute("SELECT id FROM users WHERE identifier='admin'").fetchone()
+    if not admin and not config.admin_password:
+        password = getpass.getpass("Create showcase administrator password (12+ characters): ")
+        if len(password) < 12:
+            parser.error("Password must contain at least 12 characters.")
+        config.admin_password = password
     print(f"Console: http://127.0.0.1:{args.port}/console/?tab=points (admin + your password)")
     print("Open 'Перевірка стенда' before the presentation. Ctrl+C stops the server.", flush=True)
     from app.main import create_app

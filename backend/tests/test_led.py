@@ -34,6 +34,25 @@ def test_mapping_by_id_or_unique_name(client):
             led.resolve_points(store, bad, "demo")
 
 
+def test_fifth_channel_and_offline_frames():
+    hardware = MockController()
+    points = list("abcde")
+    workers = [SimpleNamespace(config={"access_point_id": p}, status="ONLINE") for p in points]
+    assert led.encode_frame(points, hardware, workers) == b"BP1:RRRRR\n"
+    asyncio.run(hardware.unlock("e", 3, "fifth"))
+    assert led.encode_frame(points, hardware, workers) == b"BP1:RRRRG\n"
+    workers[-1].status = "OFFLINE"
+    assert led.encode_frame(points, hardware, workers) == b"BP1:RRRR-\n"
+    with pytest.raises(ValueError):
+        led.encode_frame(list("abcdef"), hardware, workers)
+
+
+def test_five_channel_configuration_limit():
+    assert len(Config(led_points=list("abcde"), _env_file=None).led_points) == 5
+    with pytest.raises(ValueError):
+        Config(led_points=list("abcdef"), _env_file=None)
+
+
 def wait_for(predicate):
     deadline = time.monotonic() + 6
     while time.monotonic() < deadline:
