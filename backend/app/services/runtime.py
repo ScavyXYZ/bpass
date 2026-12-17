@@ -46,7 +46,11 @@ class Runtime:
         self.payment_cameras = set()
         self.lane_tasks = {}
         self.led = None
-        if config.led_port:
+        self.auto_led_layout = config.led_port == "auto" and not config.led_points and not config.led_checkout_camera
+        if self.auto_led_layout:
+            self.led = LedDisplay("auto", [])
+            self.led.sync_layout(self.store)
+        elif config.led_port:
             points = resolve_points(self.store, config.led_points, config.mode)
             self.led = LedDisplay(config.led_port, points, checkout_camera=config.led_checkout_camera)
 
@@ -67,8 +71,15 @@ class Runtime:
         gate = Turnstile(self.verification, camera, point, self.gallery)
         self.gates[camera] = gate
         self.lane_tasks[camera] = asyncio.create_task(gate.run())
+        self.spread_lanes()
+
+    def spread_lanes(self):
+        for index, gate in enumerate(self.gates.values()):
+            gate.phase = index / len(self.gates)
 
     def sync_lanes(self):
+        if self.auto_led_layout:
+            self.led.sync_layout(self.store)
         if not self.config.prototype or self.config.mode != "production":
             return
         desired = {
@@ -84,6 +95,7 @@ class Runtime:
             if desired.get(camera) != gate.point:
                 self.lane_tasks.pop(camera).cancel()
                 del self.gates[camera]
+                self.spread_lanes()
         for camera, point in desired.items():
             if camera not in self.gates:
                 self.add_lane(camera, point)

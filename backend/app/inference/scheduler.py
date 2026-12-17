@@ -59,6 +59,13 @@ class InferenceScheduler:
                         observation = await asyncio.to_thread(self.verification.engine.observe, frame.image)
                     worker.latency_ms = (time.monotonic() - start) * 1000
                     worker.inference_times.append(time.monotonic())
+                    if self.verification.config.mode == "production" and (
+                        frame.timestamp < session.started or time.monotonic() - frame.timestamp > 0.75
+                    ):
+                        session.motion.reset()
+                        session.live_matches = 0
+                        session.samples.clear()
+                        continue
                     await self.verification.process(session, observation, frame.image)
                 except Exception:
                     self.errors += 1

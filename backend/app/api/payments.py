@@ -11,6 +11,7 @@ from app.api.auth import administrator, operator, runtime, user_from_token
 from app.database.store import utcnow
 from app.services.runtime import Runtime
 from app.verification.manager import ActiveSession
+from app.vision.motion import HeadTurn
 
 router = APIRouter(prefix="/payments", tags=["payments"])
 
@@ -137,10 +138,13 @@ async def identify(rt, body, worker, request):
         raise HTTPException(409, "Немає зареєстрованих облич із дозволом на оплату")
     start = last = time.monotonic()
     candidate = sequence = None
+    motion = HeadTurn()
     count = 0
     reason = "Обличчя не видно"
+    next_frame = start
     while time.monotonic() - start < 12:
-        await asyncio.sleep(0.08)
+        await asyncio.sleep(max(0, next_frame - time.monotonic()))
+        next_frame = time.monotonic() + 0.08
         if await request.is_disconnected():
             raise HTTPException(409, "Операцію скасовано")
         if worker.status != "ONLINE" or rt.cameras.workers.get(body.camera_id) is not worker:
@@ -173,8 +177,13 @@ async def identify(rt, body, worker, request):
             count = 0
             reason = "Обличчя не розпізнано або оплату не дозволено"
             continue
+        if not count or match != candidate:
+            motion.reset()
         count = count + 1 if match == candidate else 1
         candidate = match
+        if not demo and not motion.check(obs, frame.timestamp):
+            reason = "Подивіться прямо, трохи поверніть голову вбік і поверніться до центру"
+            continue
         if count >= rt.config.liveness_live_frames:
             if time.monotonic() - start > 12:
                 break

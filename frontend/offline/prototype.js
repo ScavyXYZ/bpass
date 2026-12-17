@@ -50,12 +50,67 @@ const directions=[{id:'in',name:'Вхід'},{id:'out',name:'Вихід'}];
 const arrow=d=>d==='out'?'<span class="out">↗ Вихід</span>':'<span class="in">↘ Вхід</span>';
 const terminal=c=>`<a href="/console/terminal.html?camera=${encodeURIComponent(c.id)}&from=${tab==='points'?'points':'cams'}${tab==='points'?'&monitor='+encodeURIComponent(c.access_point_id):''}">Відкрити екран</a>`;
 const preview=c=>`<img class="preview" alt="Камера" src="/api/cameras/${encodeURIComponent(c)}/stream">`;
-const thumb=c=>`<img class="preview" loading="lazy" alt="Камера" data-camera="${e(c)}" src="/api/cameras/${encodeURIComponent(c)}/snapshot">`;
+const thumb=c=>`<img class="preview" alt="Камера" data-camera="${e(c)}">`;
+const liveTiles=new Map();
+function stopTile(img){
+ const tile=liveTiles.get(img);
+ if(!tile)return;
+ liveTiles.delete(img);
+ clearTimeout(tile.retry);
+ tile.socket?.close();
+ if(tile.url)URL.revokeObjectURL(tile.url);
+ img.removeAttribute('src');
+}
+function startTile(img){
+ if(liveTiles.has(img)||document.hidden||!img.isConnected||tab!=='cams')return;
+ const tile={};
+ liveTiles.set(img,tile);
+ const path='/api/cameras/'+encodeURIComponent(img.dataset.camera);
+ const active=()=>liveTiles.get(img)===tile;
+ function connect(){
+  if(!active())return;
+  const ws=tile.socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+path+'/live');
+  ws.onmessage=async ev=>{
+   if(!active()||ws!==tile.socket)return;
+   const old=tile.url;
+   tile.url=URL.createObjectURL(ev.data);
+   img.src=tile.url;
+   if(old)URL.revokeObjectURL(old);
+   try{await img.decode()}catch{}
+   if(active()&&ws.readyState===WebSocket.OPEN)ws.send('next');
+  };
+  ws.onclose=ev=>{
+   if(!active())return;
+   if(ev.code===4401){stopTile(img);return}
+   img.src=path+'/snapshot?t='+Date.now();
+   tile.retry=setTimeout(connect,1500);
+  };
+ }
+ connect();
+}
+const tileObserver=new IntersectionObserver(entries=>{
+ for(const entry of entries){
+  if(entry.isIntersecting)startTile(entry.target);
+  else stopTile(entry.target);
+ }
+});
+function resetTiles(){
+ tileObserver.disconnect();
+ for(const img of liveTiles.keys())stopTile(img);
+}
+function watchTiles(){
+ resetTiles();
+ if(!document.hidden&&tab==='cams')document.querySelectorAll('img[data-camera]').forEach(img=>tileObserver.observe(img));
+}
+document.addEventListener('visibilitychange',watchTiles);
+window.addEventListener('pagehide',resetTiles);
+window.addEventListener('pageshow',watchTiles);
 const admin=()=>user.role_id==='admin';
 function toast(s){clearTimeout(toastTimer);$('#toast').textContent=s;toastTimer=setTimeout(()=>$('#toast').textContent='',4500)}
 function message(err){if(err.message.startsWith('USB №'))return err.message;if(err.message==='Terminal busy')return 'Дочекайтеся завершення перевірки й закриття замка.';if(err.status===404)return 'Запис уже недоступний. Оновіть сторінку.';return ({401:'Увійдіть знову',403:'Недостатньо прав',409:'Перевірте унікальність коду або доступність камери',422:'Перевірте введені дані й адресу камери',503:'Камера або моделі недоступні'})[err.status]||err.message}
 function fail(err){if(err.status===401){modal.close();login()}else if(modal.open)$('#modal .error').textContent=message(err);else toast(message(err))}
 function login(){
+ resetTiles();
  epoch++;user=null;search=point=direction='';page=1;document.title='Вхід · bpass';
  root.innerHTML=`<form class="login">${logo}<h2>Вхід у систему</h2>${field('Логін','identifier',demo?'admin':'')}${field('Пароль','password',demo?'FacePass-Demo-2026!':'','password')}<p class="error"></p><button class="primary">Увійти</button></form>`;
  $('form').onsubmit=async ev=>{ev.preventDefault();try{user=await api('/auth/login','POST',Object.fromEntries(new FormData(ev.target)));await visit()}catch(err){$('.error').textContent=err.status===401?'Неправильний логін або пароль':message(err)}};
@@ -82,6 +137,7 @@ modal.onclose=()=>{
  }
 };
 const laneLabels={
+ FACE_CENTER:'Подивіться прямо', FACE_TURN:'Трохи поверніть голову вбік', FACE_RETURN:'Знову подивіться прямо',
  TURNSTILE_READY:'Очікування людини', VERIFYING:'Обличчя в кадрі · перевірка',
  CHECKING_QUALITY:'Перевірка якості зображення', MULTIPLE:'У кадрі кілька облич',
  ACCESS_GRANTED:'Прохід дозволено', ACCESS_DENIED:'У доступі відмовлено',
@@ -101,31 +157,6 @@ function cameraStatus(c){
  if(!c.enabled)return 'Вимкнено';
  return ({ONLINE:'Підключено',CONNECTING:'Підключення…',RECONNECTING:'Повторне підключення…'})[c.status]||'Немає відео';
 }
-function cameraBody(c){
- return {name:c.name,source_type:c.source_type,source:'[configured]',enabled:true,
-  ...Object.fromEntries(['width','height','capture_fps','inference_fps','priority','reconnect_timeout'].map(k=>[k,c[k]]))};
-}
-function linkCamera(id){
- const point=points.find(p=>p.id===id);
- const choices=cams.filter(c=>c.access_point_id!==id&&c.status!=='CONFLICT')
-  .sort((a,b)=>Number(!!(a.access_point_id||a.checkout))-Number(!!(b.access_point_id||b.checkout)));
- if(!choices.length)return cameraForm('',id);
- const items=choices.map(c=>({id:c.id,name:`${c.name} · ${cameraLabel(c)} · ${assignment(c)}`}));
- dialog('Камера для «'+e(point.name)+'»',select('Наявна камера','existing',items)+
-  `<p id="move-note"></p>${btn('newCam','Додати іншу камеру',id)}`,async f=>{
-   const camera=choices.find(c=>c.id===f.get('existing'));
-   await api('/cameras/'+encodeURIComponent(camera.id),'PUT',{...cameraBody(camera),checkout:false,access_point_id:id});
-   toast('Камеру призначено. Відкрийте «Перегляд», щоб перевірити відео.');
-  },'Призначити камеру');
- const picker=$('#modal select');
- function note(){
-  const c=choices.find(x=>x.id===picker.value);
-  $('#move-note').textContent=(c.access_point_id||c.checkout?
-   'Камера перестане працювати на попередньому місці «'+assignment(c)+'». ':'')+
-   (!c.enabled?'Камеру буде ввімкнено. ':'')+'Для одночасної роботи двох стійок потрібні різні камери.';
- }
- picker.onchange=note;note();
-}
 function accessSummary(u){
  const names=points.filter(p=>grants.some(g=>g.user_id===u.id&&g.access_point_id===p.id&&!g.schedule_id&&!g.expires_at&&!g.valid_from)).map(p=>p.name);
  return names.length?'Прямий доступ · '+names.join(', '):'Немає постійного прямого доступу';
@@ -134,14 +165,13 @@ function terminals(){
  const rows=points.map(p=>{
   const linked=cams.filter(c=>c.access_point_id===p.id);
   const list=linked.map(c=>`<div>${e(c.name)}<small class="${c.status==='ONLINE'?'online':'out'}">${cameraStatus(c)}</small></div>`).join('');
-  const controls=admin()?`${btn('linkCam',linked.length?'Додати камеру':'Призначити камеру',p.id,linked.length?'':'primary')}
-    ${btn('point','Змінити',p.id)} ${btn('removePoint','Видалити',p.id,'danger')}`:'';
+  const controls=admin()?`${btn('point',linked.length?'Змінити':'Вибрати камеру',p.id,linked.length?'':'primary')} ${btn('removePoint','Видалити',p.id,'danger')}`:'';
   return `<tr><td><b>${e(p.name)}</b>${p.enabled?'':' · вимкнено'}</td>
     <td>${list||'<span class="muted">Без камери</span>'}</td>
     <td>${btn('monitor','Перегляд',p.id)} ${controls}</td></tr>`;
  });
  $('#content').innerHTML=table(['Термінал','Камери',''],rows,'<h2>Терміналів ще немає</h2>','terminals');
- $('#filter').innerHTML=admin()?'<p class="steps">Створіть термінал, призначте камеру й перевірте відео. Доступ надається в розділі «Користувачі».</p>':
+ $('#filter').innerHTML=admin()?'<p class="steps">Додайте джерело в розділі «Камери», потім виберіть його в налаштуваннях термінала. Доступ надається в розділі «Користувачі».</p>':
   '<p class="steps">Натисніть «Перегляд», щоб бачити вхід наживо. Термінали та камери налаштовує адміністратор.</p>';
 }
 function readiness(){
@@ -314,6 +344,7 @@ async function log(){
  if($('#content')._html!==html){$('#content').innerHTML=html;$('#content')._html=html}
 }
 async function render(){
+ resetTiles();
  const n=++epoch;
  if(user.role_id==='viewer'&&tab!=='cams'){
    tab='cams';
@@ -356,7 +387,8 @@ async function render(){
  const monitorId=new URLSearchParams(location.search).get('monitor');
  if(monitorId)monitor(monitorId,true);
  }else{
- $('#content').innerHTML=`<div class="grid">${cams.map(c=>`<article class="panel">${c.status==='ONLINE'?thumb(c.id):'<div class="preview">Немає відео</div>'}<section class="stack"><div><h2>${e(c.name)}</h2><span class="muted">${e(cameraLabel(c))} · ${e(assignment(c))}</span><small class="${c.status==='ONLINE'?'online':'out'}">${e(c.status==='CONFLICT'?c.error:cameraStatus(c))}</small></div><div class="row">${c.enabled&&c.access_point_id?terminal(c):c.checkout&&c.enabled&&user.role_id!=='viewer'?`<a href="/console/?checkout=${encodeURIComponent(c.id)}">Відкрити касу</a>`:''}${admin()?btn('cam','Змінити',c.id)+' '+btn('removeCam','Видалити',c.id,'danger'):''}</div></section></article>`).join('')||'Додайте першу камеру'}</div>`
+ $('#content').innerHTML=`<div class="grid">${cams.map(c=>`<article class="panel">${c.status==='ONLINE'?thumb(c.id):'<div class="preview">Немає відео</div>'}<section class="stack"><div><h2>${e(c.name)}</h2><span class="muted">${e(cameraLabel(c))} · ${e(assignment(c))}</span><small class="${c.status==='ONLINE'?'online':'out'}">${e(c.status==='CONFLICT'?c.error:cameraStatus(c))}</small></div><div class="row">${c.enabled&&c.access_point_id?terminal(c):c.checkout&&c.enabled&&user.role_id!=='viewer'?`<a href="/console/?checkout=${encodeURIComponent(c.id)}">Відкрити касу</a>`:''}${admin()?btn('cam','Змінити',c.id)+' '+btn('removeCam','Видалити',c.id,'danger'):''}</div></section></article>`).join('')||'Додайте першу камеру'}</div>`;
+ watchTiles();
  }
 }
 function removeCamera(id){
@@ -404,6 +436,11 @@ function person(id){
 }
 function guide(reason){
  return ({
+  FACE_CENTER:'Погляньте прямо.',
+  FACE_TURN:'Трохи поверніть голову вбік і затримайтеся.',
+  FACE_RETURN:'Поверніться до центру.',
+  'Liveness uncertain':'Живість не підтверджена. Додайте світла й подивіться прямо.',
+  'Liveness failed':'Перевірку живості не пройдено. Реєстрацію скасовано.',
   'No face in frame':'Обличчя не видно. Станьте перед камерою.',
   'Exactly one face must be visible':'У кадрі має бути лише одна людина.',
   'Keep the entire face inside the camera view':'Трохи відсуньтеся, щоб було видно все обличчя.',
@@ -423,7 +460,7 @@ function enroll(id){
  const priority=c=>Number(c.status==='ONLINE')*4+Number(granted.has(c.access_point_id))*2+Number(!c.checkout);
  const available=cams.filter(c=>c.enabled&&(c.access_point_id||c.checkout)).sort((a,b)=>priority(b)-priority(a));
  if(!available.length){dialog('Обличчя','Спочатку призначте ввімкнену камеру терміналу або касі. '+btn('cams','До камер'));return}
- dialog('Реєстрація обличчя',`<div><b>${e(member.name)} · ${e(member.identifier)}</b><small>${e(accessSummary(member))}</small></div>`+select('Камера','camera',available.map(c=>({id:c.id,name:c.name+' · '+assignment(c)+' · '+cameraStatus(c)})))+`<div id="live">${preview(available[0].id)}</div><p>Погляньте прямо в камеру й тримайте голову рівно.</p><label class="check"><input required type="checkbox">Є згода на розпізнавання обличчя та збереження фото проходів</label><p id="progress"></p>`,async f=>{
+ dialog('Реєстрація обличчя',`<div><b>${e(member.name)} · ${e(member.identifier)}</b><small>${e(accessSummary(member))}</small></div>`+select('Камера','camera',available.map(c=>({id:c.id,name:c.name+' · '+assignment(c)+' · '+cameraStatus(c)})))+`<div id="live">${preview(available[0].id)}</div><p>Погляньте прямо, трохи поверніть голову вбік і поверніться до центру. Затримайтеся на секунду в кожному положенні.</p><label class="check"><input required type="checkbox">Є згода на розпізнавання обличчя та збереження фото проходів</label><p id="progress"></p>`,async f=>{
  const progress=$('#progress');
  const camera=$('#modal select');
  camera.disabled=true;
@@ -475,27 +512,110 @@ function removePoint(id){
 }
 function pointForm(id){
  const p=points.find(x=>x.id===id);
- dialog(p?'Змінити термінал':'Додати термінал',field('Назва','name',p?.name),async f=>{
- await api('/access-points'+(p?'/'+id:''),p?'PUT':'POST',{...Object.fromEntries(f),zone_id:p?.zone_id,unlock_seconds:p?.unlock_seconds,enabled:p?!!p.enabled:true});
- if(!p)toast('Термінал додано. Натисніть «Призначити камеру» в його рядку.')
+ const available=cams.filter(c=>!c.checkout&&(!c.access_point_id||c.access_point_id===id));
+ const linked=available.filter(c=>c.access_point_id===id);
+ const choices=available.map(c=>`<label class="check">
+  <input type="checkbox" name="camera_ids" value="${e(c.id)}" ${linked.includes(c)?'checked':''} ${c.status==='CONFLICT'&&!linked.includes(c)?'disabled':''}>
+  <span>${e(c.name)}<small>${e(cameraLabel(c))} · ${cameraStatus(c)}</small></span></label>`).join('');
+ const help=available.length?'Щоб від’єднати камеру, зніміть позначку.':'Вільних камер немає. Додайте камеру в розділі «Камери» або від’єднайте її від іншого термінала.';
+ dialog(p?'Змінити термінал':'Додати термінал',field('Назва','name',p?.name)+
+  `<fieldset class="point-cameras"><legend>Камери термінала</legend>${choices}<small>${help}</small></fieldset>`,async f=>{
+   const selected=f.getAll('camera_ids');
+   const changed=selected.length!==linked.length||linked.some(c=>!selected.includes(c.id));
+   await api('/access-points'+(p?'/'+encodeURIComponent(id):''),p?'PUT':'POST',{
+    name:f.get('name'),zone_id:p?.zone_id,unlock_seconds:p?.unlock_seconds,enabled:p?!!p.enabled:true,
+    camera_ids:changed?selected:undefined
+   });
+   toast(p?'Термінал оновлено':'Термінал додано');
  })
 }
-function cameraForm(id,preferredPoint){
+function setupCameraPreview(type,src){
+ const box=$('#camera-preview'),image=$('#camera-frame'),note=$('#preview-note'),button=$('#preview-toggle');
+ let controller,timer;
+ function stop(message=''){
+  clearTimeout(timer);
+  controller?.abort();
+  controller=null;
+  image.removeAttribute('src');
+  image.hidden=true;
+  note.textContent=message;
+  button.textContent='Переглянути';
+ }
+ async function start(){
+  if(!modal.open||!box.isConnected||!src.value.trim())return;
+  stop('Підключення…');
+  const current=controller=new AbortController();
+  button.textContent='Зупинити';
+  try{
+   const res=await fetch('/api/cameras/preview',{
+    method:'POST',signal:current.signal,headers:{'Content-Type':'application/json','X-FacePass-Client':'console'},
+    body:JSON.stringify({name:'preview',source_type:type.value,source:src.value.trim()})
+   });
+   if(!res.ok){
+    if(controller===current)stop(res.status===409?'Камера вже підключена.':res.status===422?'Перевірте джерело камери.':'Передогляд недоступний.');
+    return;
+   }
+   const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();
+   let pending='';
+   while(controller===current){
+    const {value,done}=await reader.read();
+    if(done||controller!==current)break;
+    const lines=(pending+value).split('\n');
+    pending=lines.pop();
+    if(lines.length){
+     image.src='data:image/jpeg;base64,'+lines.at(-1);
+     image.hidden=false;
+     note.textContent='Наживо';
+    }
+   }
+   if(controller===current){
+    const droid=$('#devices')?.selectedOptions[0]?.text.includes('DroidCam');
+    stop(droid?'DroidCam не передає відео. Перевірте зображення в DroidCam Client і натисніть «Переглянути».':'Немає відео. Перевірте камеру й повторіть спробу.');
+   }
+  }catch{
+   if(controller===current)stop('Не вдалося підключити камеру.');
+  }
+ }
+ function update(){
+  const source=src.value.trim();
+  const usb=['usb','virtual'].includes(type.value);
+  stop(usb?'Виберіть камеру для передогляду.':'Вкажіть джерело для передогляду.');
+  button.disabled=!source;
+  if(!source)return;
+  note.textContent='Передогляд';
+  if((usb&&/^\d{1,3}$/.test(source))||type.value==='synthetic')timer=setTimeout(start,320);
+ }
+ button.onclick=()=>controller?stop('Передогляд зупинено'):start();
+ src.addEventListener('input',update);
+ modal.addEventListener('close',()=>stop(),{once:true});
+ return {stop,update};
+}
+
+function cameraForm(id){
  const c=cams.find(x=>x.id===id);
 
  const types=demo?['synthetic','usb','rtsp','http']:['usb','rtsp','http'];
  if(c&&!types.includes(c.source_type))types.push(c.source_type);
- dialog(c?'Змінити камеру':'Додати камеру',field('Назва','name',c?.name)+select('Термінал','access_point_id',[{id:'none',name:'Без термінала'},{id:'checkout',name:'Каса'},...points],c?(c.checkout?'checkout':c.access_point_id||'none'):preferredPoint||points[0]?.id)+select('Тип','source_type',types.map(id=>({id,name:id.toUpperCase()})),c?.source_type)+
+ dialog(c?'Змінити камеру':'Додати камеру',field('Назва','name',c?.name)+select('Тип','source_type',types.map(id=>({id,name:id.toUpperCase()})),c?.source_type)+
  `<div id="device-picker" hidden><div class="bar"><label for="devices">Камери на сервері</label><button type="button" id="refresh-devices">Оновити</button></div>
  <select id="devices"></select><small id="device-status" role="status"></small></div>
- <label><span id="sourceLabel"></span><input name="source" maxlength="2048" autocomplete="off" ${c?'':'required'}></label><label class="check"><input type="checkbox" name="enabled" ${!c||c.enabled?'checked':''}>Увімкнено</label>`,async f=>{
- const body=Object.fromEntries(f);body.checkout=body.access_point_id==='checkout';if(body.checkout||body.access_point_id==='none')body.access_point_id=null;body.enabled=f.has('enabled');body.source=body.source.trim()||'[configured]';
+ <label><span id="sourceLabel"></span><input name="source" maxlength="2048" autocomplete="off" ${c?'':'required'}></label>
+ ${c?'':`<section id="camera-preview">
+ <div class="bar"><small role="status" id="preview-note"></small><button type="button" id="preview-toggle">Переглянути</button></div>
+ <img id="camera-frame" alt="Передогляд вибраної камери" hidden></section>`}
+ ${c?.access_point_id?`<small>Термінал «${e(assignment(c))}». Змінити прив’язку можна в розділі «Термінали».</small>`:
+ `<label class="check"><input type="checkbox" name="checkout" ${c?.checkout?'checked':''}>Камера каси</label>
+ <small>Камеру для входу виберіть у розділі «Термінали».</small>`}
+ <label class="check"><input type="checkbox" name="enabled" ${!c||c.enabled?'checked':''}>Увімкнено</label>`,async f=>{
+ livePreview?.stop('Передогляд зупинено');
+ const body=Object.fromEntries(f);body.checkout=f.has('checkout');body.enabled=f.has('enabled');body.source=body.source.trim()||'[configured]';
  if(c)for(const key of ['width','height','capture_fps','inference_fps','priority','reconnect_timeout'])body[key]=c[key];
  await api('/cameras'+(c?'/'+id:''),c?'PUT':'POST',body)
  });
  const type=$('[name=source_type]'),src=$('[name=source]');
  const picker=$('#device-picker'),devices=$('#devices'),refresh=$('#refresh-devices'),status=$('#device-status');
  const manual=src.parentElement;
+ const livePreview=c?null:setupCameraPreview(type,src);
  let request=0;
  function choose(){
   const custom=devices.value==='manual';
@@ -503,9 +623,11 @@ function cameraForm(id,preferredPoint){
   manual.style.display=custom?'':'none';
   src.required=custom&&c?.source_type!==type.value;
   src.value=custom?'':devices.value;
+  livePreview?.update();
   if(custom)src.focus();
  }
  async function discover(){
+  livePreview?.stop();
   const token=++request;
   refresh.disabled=true;
   status.textContent='Пошук камер…';
@@ -528,6 +650,7 @@ function cameraForm(id,preferredPoint){
   devices.required=true;
   if(devices.value==='manual'){
    manual.hidden=false;manual.style.display='';src.required=c?.source_type!==type.value;
+   livePreview?.update();
   }else{
    choose();
   }
@@ -547,6 +670,7 @@ function cameraForm(id,preferredPoint){
  let note=$('#source-note');
  if(!note){note=document.createElement('small');note.id='source-note';src.after(note)}
  note.textContent=type.value==='synthetic'?'Демосцена без реального відео.':type.value==='usb'?(inUse.length?'Уже підключено: '+inUse.map(x=>'USB №'+x.usb_index+' — '+x.name).join(', ')+'. Щоб використати ту саму камеру, змініть її призначення.':'Введіть номер камери на комп’ютері сервера.'):'Уведіть адресу відеопотоку.';
+ livePreview?.update();
  if(!picker.hidden)discover();
  }
  type.onchange=hint;hint()
@@ -567,8 +691,6 @@ document.addEventListener('click',async ev=>{
  else if(a==='point')pointForm(id);
  else if(a==='removePoint')removePoint(id);
  else if(a==='moreUsers'||a==='backUsers'){page+=a==='moreUsers'?1:-1;listPeople()}
- else if(a==='linkCam')linkCamera(id);
- else if(a==='newCam')cameraForm('',id);
  else if(a==='cam')cameraForm(id);
  else if(a==='removeCam')removeCamera(id);
  else if(a==='enroll')enroll(id);
@@ -589,10 +711,6 @@ async function boot(){
 boot().catch(bootError);
 setInterval(()=>{
  if(!user||modal.open||document.hidden||!$('#content')||$('#content').hasAttribute('aria-busy'))return;
- if(tab==='cams')document.querySelectorAll('img[data-camera]').forEach(img=>{
-   if(img.getBoundingClientRect().top<innerHeight&&img.getBoundingClientRect().bottom>0)
-     img.src='/api/cameras/'+encodeURIComponent(img.dataset.camera)+'/snapshot?t='+Date.now()
- });
  if(tab==='log'&&page===1&&$('#point'))log().catch(fail);
  if(tab==='cams')api('/cameras').then(rows=>{
  if(tab==='cams'&&!modal.open&&rows.some(c=>cams.find(x=>x.id===c.id)?.status!==c.status))return render()

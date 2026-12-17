@@ -13,6 +13,7 @@ from app.core.security import Vault, password_matches
 from app.database.store import Store, uid, utcnow
 from app.events.bus import EventBus
 from app.hardware.controller import HardwareController
+from app.vision.motion import HeadTurn
 from app.vision.engine import Observation, VisionEngine
 
 
@@ -28,6 +29,7 @@ class ActiveSession:
     samples: list[np.ndarray] = field(default_factory=list)
     last_sample_at: float = 0
     live_matches: int = 0
+    motion: HeadTurn = field(default_factory=HeadTurn)
     hands_free: bool = False
     photo: bytes | None = None
 
@@ -194,6 +196,10 @@ class VerificationManager:
         worker = self.cameras.workers.get(session.camera_id)
         if worker:
             worker.overlay = None
+            if granted:
+                worker.last_denial_at = None
+            elif session.kind != "enroll" and terminal in {"ACCESS_DENIED", "LIVENESS_FAILED"}:
+                worker.last_denial_at = time.monotonic()
 
     async def cancel_camera(self, camera_id: str, reason: str) -> None:
         session = self.active.get(camera_id)
@@ -210,7 +216,9 @@ class VerificationManager:
         if observation.state == "ERROR":
             await self.finish(session, False, observation.reason, "ERROR")
             return
-        if observation.embedding is None:
+        if observation.embedding is None or observation.state != "VERIFYING":
+            session.motion.reset()
+            session.samples.clear()
             session.live_matches = 0
             self.store.execute(
                 "UPDATE verification_sessions SET consecutive_live=0,face_match=NULL,similarity=NULL,liveness='UNKNOWN',liveness_score=NULL,liveness_reason=? WHERE id=?",
@@ -234,14 +242,39 @@ class VerificationManager:
             await self.finish(session, False, "Consent revoked", "VERIFICATION_FAILED")
             return
         if session.kind == "enroll":
-            if time.monotonic() - session.last_sample_at < 0.3:
+            real = self.config.mode == "production"
+            if real and observation.liveness != "LIVE":
+                session.samples.clear()
+                session.motion.reset()
+                if observation.liveness == "SPOOF":
+                    await self.finish(session, False, "Liveness failed", "LIVENESS_FAILED")
+                else:
+                    self.transition(session, "CHECKING_QUALITY", "Liveness uncertain")
+                return
+            now = time.monotonic()
+            if real:
+                if now - session.motion.last > 0.75 or now - session.motion.started > 8:
+                    session.motion.reset()
+                    session.samples.clear()
+                if now - session.last_sample_at < 0.3:
+                    self.transition(session, "CHECKING_QUALITY", session.motion.prompt)
+                    return
+                complete = session.motion.check(observation, now)
+                if session.motion.baseline is None:
+                    session.samples.clear()
+                stage = 3 if complete else 2 if session.motion.turned else int(session.motion.baseline is not None)
+                if stage != len(session.samples) + 1:
+                    self.transition(session, "CHECKING_QUALITY", session.motion.prompt)
+                    return
+            elif now - session.last_sample_at < 0.3:
                 return
             if session.samples and self.engine.similarity(session.samples[0], observation.embedding) < 0.7:
                 await self.finish(session, False, "Inconsistent enrollment samples", "VERIFICATION_FAILED")
                 return
             session.samples.append(observation.embedding)
             session.last_sample_at = time.monotonic()
-            self.transition(session, "CHECKING_QUALITY", f"Accepted sample {len(session.samples)}/3")
+            self.transition(session, "CHECKING_QUALITY",
+                            session.motion.prompt if real else f"Accepted sample {len(session.samples)}/3")
             if len(session.samples) < 3:
                 return
             average = np.mean(session.samples, axis=0).astype(np.float32)
@@ -280,6 +313,7 @@ class VerificationManager:
             await self.finish(session, False, "Template decryption or comparison failed", "ERROR")
             return
         if observation.liveness != "LIVE":
+            session.motion.reset()
             session.live_matches = 0
             self.store.execute(
                 "UPDATE verification_sessions SET consecutive_live=0 WHERE id=?", (session.id,)
@@ -317,6 +351,9 @@ class VerificationManager:
             (session.live_matches, session.id),
         )
         required = 1 if self.config.mode == "demo" else self.config.liveness_live_frames
+        if self.config.mode == "production" and not session.motion.check(observation):
+            self.transition(session, "VERIFYING", session.motion.prompt)
+            return
         if session.live_matches < required:
             self.transition(
                 session,

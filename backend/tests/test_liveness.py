@@ -102,6 +102,7 @@ def manager(tmp_path):
         0.99,
         "two models agree",
         "test-pad",
+        pose=0.0,
     )
     return value, value.active["cam-01"], observation, session["id"]
 
@@ -111,7 +112,11 @@ def lane(manager):
     m, _, obs, _ = manager
     asyncio.run(m.cancel_camera("cam-01", "End manual setup"))
     m.config.turnstile_users = ["FP-1001", "FP-1002"]
-    m.engine.observe = lambda image: obs
+    def observe(image):
+        obs.pose = 0.22 if gate.count == 1 else 0.0
+        return obs
+
+    m.engine.observe = observe
     worker = m.cameras.workers["cam-01"]
     gate = Turnstile(m, "cam-01", "door-1")
 
@@ -196,6 +201,13 @@ def test_walk_up_denials(lane, case):
         await frame()
         assert not m.hardware.commands
         assert gate.count == 0
+        if case in {"unknown", "spoof", "permission"}:
+            first = worker.last_denial_at
+            assert first is not None
+            await frame()
+            assert worker.last_denial_at == first
+        if case == "uncertain":
+            assert worker.last_denial_at is None
 
     asyncio.run(run())
 
@@ -214,7 +226,9 @@ def test_two_lanes_share_search_but_not_grants(lane, protocol):
     m.cameras.workers["cam-02"] = ip
 
     async def run():
-        for _ in range(3):
+        for pose in (0.0, 0.22, 0.0):
+            obs.pose = pose
+            m.engine.observe = lambda image: obs
             ip.buffer.publish(np.zeros((2, 2, 3), np.uint8))
             await asyncio.gather(frame(), other.tick())
         assert m.hardware.snapshot("door-1")["state"] == "UNLOCKED"
@@ -234,9 +248,11 @@ def test_face_unlock_only_after_three_live_matches(manager):
     value, session, observation, session_id = manager
 
     async def run():
-        for _ in range(2):
+        for pose in (0.0, 0.22):
+            observation.pose = pose
             await value.process(session, observation)
             assert value.hardware.snapshot("door-1")["state"] == "LOCKED"
+        observation.pose = 0.0
         await value.process(session, observation)
 
     asyncio.run(run())
@@ -291,7 +307,8 @@ def test_spoof_mismatch_or_revoked_permission_never_opens(manager, failure):
         value.store.execute("DELETE FROM permissions WHERE user_id='demo-1'")
 
     async def run():
-        for _ in range(3):
+        for pose in (0.0, 0.22, 0.0):
+            observation.pose = pose
             if session.camera_id not in value.active:
                 break
             await value.process(session, observation)
@@ -315,3 +332,55 @@ def test_real_pad_models_load_and_execute_without_synthetic_outcomes():
     assert 0 <= result.score <= 1
     assert result.model_id.startswith("minifas-ensemble:")
     assert "MiniFASNet live scores" in result.reason
+
+
+@pytest.mark.parametrize("kind", ["enroll", "verify"])
+@pytest.mark.parametrize("live", ["LIVE", "UNKNOWN", "SPOOF"])
+def test_static_photo_never_registers_or_unlocks(manager, kind, live):
+    m, session, obs, _ = manager
+    session.kind = kind
+    obs.liveness = live
+    obs.pose = 0.01
+    before = m.store.one("SELECT encrypted FROM biometric_templates WHERE user_id='demo-1'")
+
+    async def run():
+        for _ in range(12):
+            session.last_sample_at = 0
+            await m.process(session, obs)
+
+    asyncio.run(run())
+    assert not m.hardware.commands
+    assert before == m.store.one("SELECT encrypted FROM biometric_templates WHERE user_id='demo-1'")
+
+
+def test_enroll_requires_motion_and_three_live_samples(manager):
+    m, session, obs, _ = manager
+    session.kind = "enroll"
+    m.store.execute("DELETE FROM biometric_templates")
+
+    async def run():
+        for pose in (0.0, -0.22, 0.0):
+            obs.pose = pose
+            session.last_sample_at = 0
+            await m.process(session, obs)
+
+    asyncio.run(run())
+    assert m.store.one("SELECT user_id FROM biometric_templates")["user_id"] == "demo-1"
+    assert not m.hardware.commands
+
+
+def test_rigid_photo_motion_and_stale_gestures():
+    from app.vision.motion import HeadTurn, nose_offset
+
+    check = HeadTurn()
+    obs = Observation("VERIFYING", "test", np.ones(128), liveness="LIVE")
+    shape = np.array([[0, 0], [40, 0], [20, 25]], dtype=float)
+    for i in range(32):
+        a = i * 0.15
+        rot = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        obs.pose = nose_offset((shape @ rot) * (1 + i / 20) + i * 4)
+        assert not check.check(obs, i / 8)
+    obs.pose = 0.23
+    assert not check.check(obs, 4.0)
+    obs.pose = 0
+    assert not check.check(obs, 5.0)

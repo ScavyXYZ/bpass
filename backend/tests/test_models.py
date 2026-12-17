@@ -33,6 +33,31 @@ def test_camera_scale_and_quality_feedback(tmp_path):
     assert engine.observe(np.full_like(base, 245)).reason == "Too bright"
 
 
+def test_upscaled_face_retains_detail_at_recognition_scale(tmp_path):
+    from types import SimpleNamespace
+
+    from app.vision.liveness import LivenessAssessment
+
+    # A low-resolution feed can be interpolated by the phone driver.
+    # Keep the original BGR image and box for both anti-spoof models.
+    engine = VisionEngine(Config(detector=tmp_path / "missing"))
+    face = np.array([[80, 80, 160, 160] + [0] * 10 + [0.99]], np.float32)
+    engine.detector = SimpleNamespace(detect=lambda img: (None, face))
+    engine.recognizer = SimpleNamespace(alignCrop=lambda img, f: img, feature=lambda img: np.ones(128))
+    base = np.random.default_rng(19).normal(120, 12, (80, 80)).astype(np.uint8)
+    image = cv2.cvtColor(cv2.resize(base, (640, 640), interpolation=cv2.INTER_CUBIC), cv2.COLOR_GRAY2BGR)
+    calls = []
+
+    def assess(frame, box):
+        calls.append((frame is image, box))
+        return LivenessAssessment("SPOOF")
+
+    engine.liveness = SimpleNamespace(assess=assess)
+    obs = engine.observe(image)
+    assert obs.embedding is not None and obs.liveness == "SPOOF"
+    assert calls == [(True, [160, 160, 320, 320])]
+
+
 spec = importlib.util.spec_from_file_location("facepass_model_installer", ROOT / "scripts/install_models.py")
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)

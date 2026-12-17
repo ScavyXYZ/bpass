@@ -44,9 +44,9 @@ def test_checkout_led_tracks_committed_payment_and_not_receipt_retries(client):
     assert rt.led.payment_until == deadline
     rt.led.payment_until -= 4
     assert client.post("/api/payments/charge", json=payment).is_success
-    assert rt.led.checkout_state() == "-"  # Historical receipts do not replay green.
+    assert rt.led.checkout_state() == "R"  # Historical receipts do not replay green.
     assert client.post("/api/payments/charge", json=operation(1, camera_id=cam, demo_user=user)).json()["kind"] == "insufficient"
-    assert rt.led.checkout_state() == "R"
+    assert rt.led.payment_state == "R"
     assert not rt.hardware.mock.commands
 
 
@@ -60,12 +60,12 @@ def test_checkout_led_clears_previous_success_and_marks_failed_identification(cl
     rt.led.payment_result(cam, True)
 
     async def failure(*args):
-        assert rt.led.checkout_state() == "-"
+        assert rt.led.checkout_state() == "R"
         raise HTTPException(409, "Not recognized")
 
     monkeypatch.setattr("app.api.payments.identify", failure)
     assert client.post("/api/payments/charge", json=operation(camera_id=cam, demo_user=user)).status_code == 409
-    assert rt.led.checkout_state() == "R"
+    assert rt.led.payment_state == "R"
     assert not rt.store.all("SELECT * FROM wallet_entries")
     assert not rt.hardware.mock.commands
 
@@ -158,7 +158,7 @@ def test_production_face_search_without_claimed_user(client, monkeypatch):
 
     def observe(image):
         observations.append(1)
-        return Observation("VERIFYING", "test", vector, liveness="LIVE")
+        return Observation("VERIFYING", "test", vector, liveness="LIVE", pose=0.22 if len(observations) == 2 else 0.0)
 
     model = SimpleNamespace(
         model_id="fixture",

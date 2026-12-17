@@ -12,6 +12,7 @@ from app.core.config import Config
 from app.vision.assets import SFACE, YUNET, validate_asset
 from app.vision.anti_spoof import load_liveness
 from app.vision.embedding import OnnxEmbedding
+from app.vision.motion import nose_offset
 from app.vision.liveness import LivenessProvider, UnavailableLiveness
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ class Observation:
     liveness_score: float | None = None
     liveness_reason: str = ""
     liveness_model: str | None = None
+    pose: float | None = None
 
 
 class VisionEngine:
@@ -114,7 +116,6 @@ class VisionEngine:
             small = cv2.copyMakeBorder(
                 small, 0, 320 - small.shape[0], 0, 320 - small.shape[1], cv2.BORDER_CONSTANT
             )
-            self.detector.setInputSize((320, 320))
             _, faces = self.detector.detect(small)
             if faces is None or len(faces) == 0:
                 return Observation("WAITING_FOR_IDENTIFIER", "No face in frame")
@@ -134,12 +135,19 @@ class VisionEngine:
             brightness = float(gray.mean())
             if not 40 < brightness < 220:
                 return Observation("CHECKING_QUALITY", "Too dark" if brightness <= 40 else "Too bright", box=box)
-            # Measure detail at a consistent scale, even for upsampled webcam feeds.
-            # Keep the original image for recognition and anti-spoofing.
-            if min(w, h) > 160:
-                ratio = 160 / min(w, h)
-                gray = cv2.resize(gray, None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA)
-            sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+            # Assess detail at SFace's 112px scale. Integer area reductions
+            # use the fast box filter for large crops, without aliasing fine noise.
+            # Neither recognition nor PAD consumes the resized quality image.
+            if min(w, h) > 112:
+                step = min(w, h) // 112
+                if step >= 2:
+                    rows, cols = h // step, w // step
+                    gray = cv2.resize(gray[:rows * step, :cols * step], (cols, rows),
+                                      interpolation=cv2.INTER_AREA)
+                if min(gray.shape) > 112:
+                    ratio = 112 / min(gray.shape)
+                    gray = cv2.resize(gray, None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA)
+            sharpness = float(cv2.Laplacian(gray, cv2.CV_32F).var())
             if sharpness < 35:
                 return Observation("CHECKING_QUALITY", "Face blurred", box=box, quality=sharpness)
             # Five landmark alignment is provided by SFace, no raw image persisted.
@@ -182,6 +190,7 @@ class VisionEngine:
                 assessment.score,
                 assessment.reason,
                 assessment.model_id,
+                nose_offset(face[4:14].reshape(5, 2)),
             )
 
     @staticmethod

@@ -53,7 +53,7 @@ export function checkout(container, cameras, demo, people, admin, fail, fixedSta
       <p role="status" id="payment-result">Перевірте суму й подивіться в камеру перед оплатою.</p>
       <button class="primary" type="submit">Оплатити обличчям</button>
     </form></section>` : `<div class="panel empty"><h2>Підключіть камеру каси</h2>
-    <p>У розділі «Камери» виберіть «Каса» в полі «Термінал» і ввімкніть камеру. На цій камері перевірка проходу вимкнеться.</p>
+    <p>У розділі «Камери» позначте «Камера каси» і ввімкніть камеру. На цій камері перевірка проходу вимкнеться.</p>
     <button type="button" data-a="cams">До камер</button></div>`}
     <div class="bar payments-head"><h2>Останні операції</h2><button id="update-payments">Оновити</button></div>
     <div id="ledger" class="panel"></div>`;
@@ -119,7 +119,7 @@ export function checkout(container, cameras, demo, people, admin, fail, fixedSta
     input.disabled=true;
     if(demo) form.elements.buyer.disabled=true;
     result.className='';
-    result.textContent='Залишайтеся перед камерою. Перевіряємо обличчя…';
+    result.textContent=demo?'Перевіряємо обличчя…':'Погляньте прямо, трохи поверніть голову вбік і знову подивіться прямо.';
     submit.textContent='Перевірка…';
     const abort = new AbortController();
     const cancel = () => abort.abort();

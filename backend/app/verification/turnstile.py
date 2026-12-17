@@ -5,6 +5,7 @@ import logging
 import time
 
 from app.verification.gallery import Gallery
+from app.vision.motion import HeadTurn
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +39,10 @@ class Turnstile:
         self.manager = manager
         self.camera, self.point = camera, point
         self.worker = None
+        self.phase = 0.0
         self.sequence = 0
         self.latched = False
+        self.rejection_shown = False
         self.empty_since = None
         self.last_frame = 0.0
         self.display = "TURNSTILE_PAUSED"
@@ -48,6 +51,7 @@ class Turnstile:
         self.reset()
 
     def reset(self):
+        self.motion = HeadTurn()
         self.candidate = None
         self.count = 0
         self.empty_since = None
@@ -105,7 +109,15 @@ class Turnstile:
         elif time.monotonic() - self.decision_at > 2:
             self.display = "CLEAR"
 
+    def show_rejection(self, worker):
+        # Continuous recognition produces many observations for one visitor.
+        if not self.rejection_shown:
+            worker.last_denial_at = time.monotonic()
+            self.rejection_shown = True
+
     async def process(self, worker, obs, timestamp, image=None):
+        if obs.state == "WAITING_FOR_IDENTIFIER":
+            self.rejection_shown = False
         m = self.manager
         if self.latched:
             if obs.state != "WAITING_FOR_IDENTIFIER":
@@ -128,6 +140,8 @@ class Turnstile:
                 if obs.state != "ERROR"
                 else "ERROR"
             )
+            if worker.verification_state == "LIVENESS_FAILED":
+                self.show_rejection(worker)
             return
         if (
             not await self.gallery.refresh()
@@ -141,12 +155,16 @@ class Turnstile:
         if candidate is None:
             self.reset()
             worker.verification_state = "NOT_RECOGNIZED"
+            self.show_rejection(worker)
             return
         if candidate != self.candidate:
             self.reset()
             self.candidate = candidate
         self.count += 1
         worker.verification_state = "VERIFYING"
+        if not self.motion.check(obs, timestamp):
+            worker.verification_state = self.motion.prompt
+            return
         if self.count < m.config.liveness_live_frames:
             return
         if not self.eligible(worker) or m.hardware.snapshot(self.point)["state"] != "LOCKED":
@@ -156,6 +174,7 @@ class Turnstile:
         m.create({"id": candidate[0]}, self.camera)
         session = m.active[self.camera]
         session.live_matches = self.count - 1
+        session.motion = self.motion
         self.reset()
         try:
             await m.process(session, obs, image)
@@ -166,6 +185,8 @@ class Turnstile:
                 await m.cancel_camera(self.camera, "Automatic check interrupted")
 
     async def run(self):
+        deadline = time.monotonic()
+        previous = None
         while True:
             try:
                 await self.tick()
@@ -176,4 +197,18 @@ class Turnstile:
                     self.worker.verification_state = "ERROR"
                 logger.exception("turnstile_check_failed")
                 await asyncio.sleep(1)
-            await asyncio.sleep(1 / max(1, self.worker.config["inference_fps"]) if self.worker else 0.25)
+            # Count inference and shared-engine queue time toward the frame interval.
+            interval = 1 / max(1, self.worker.config["inference_fps"]) if self.worker else 0.25
+            # Stagger lanes sharing the detector. Skip missed slots instead of
+            # queueing stale frames, and avoid accumulating timer rounding errors.
+            now = time.monotonic()
+            if previous != (interval, self.phase):
+                deadline = now - now % interval + self.phase * interval
+                previous = (interval, self.phase)
+                if deadline <= now:
+                    deadline += interval
+            else:
+                deadline += interval
+                if deadline < now:
+                    deadline = now
+            await asyncio.sleep(max(0, deadline - now))
