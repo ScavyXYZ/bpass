@@ -9,6 +9,7 @@ from typing import Any
 import cv2
 
 from app.cameras.buffer import LatestFrameBuffer
+from app.cameras.droidcam import DroidCamCapture, open_droidcam
 from app.cameras.sources import synthetic_frame
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ class CameraWorker:
         self.last_inference_at = 0.0
         self.overlay: list[int] | None = None
         self.verification_state = "STANDBY"
+        self.last_denial_at: float | None = None
         self._jpeg: tuple[int, bytes] = (0, b"")
         self._jpeg_lock = threading.Lock()
 
@@ -49,9 +51,13 @@ class CameraWorker:
         self.buffer.clear()
         self.status = "DISABLED"
 
-    def _open(self) -> cv2.VideoCapture:
+    def _open(self) -> cv2.VideoCapture | DroidCamCapture:
         kind, source = self.config["source_type"], self.config["source"]
         if kind in ("usb", "virtual"):
+            if sys.platform == "win32":
+                bridge = open_droidcam(int(source), self.config["width"], self.config["height"])
+                if bridge is not None:
+                    return bridge
             # DirectShow supports the Iriun virtual camera tested on Windows.
             capture = cv2.VideoCapture(int(source), cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY)
             if not capture.isOpened() and sys.platform == "win32":
@@ -74,7 +80,7 @@ class CameraWorker:
         return capture
 
     def _run(self) -> None:
-        capture: cv2.VideoCapture | None = None
+        capture: cv2.VideoCapture | DroidCamCapture | None = None
         sequence = 0
         deadline = time.monotonic()
         try:

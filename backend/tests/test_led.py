@@ -26,6 +26,29 @@ def test_led_shared_cameras_and_parallel_grants():
     assert led.encode_frame(points, hardware, workers) == b"BP1:R---\n"
 
 
+def test_denial_blanks_only_the_rejected_lane(monkeypatch):
+    hardware = MockController()
+    points = list("abcd")
+    workers = [SimpleNamespace(config={"access_point_id": p}, status="ONLINE") for p in points]
+    workers.append(SimpleNamespace(config={"access_point_id": None, "checkout": True, "id": "cash"}, status="ONLINE"))
+    now = 10.0
+    monkeypatch.setattr(led, "time", SimpleNamespace(monotonic=lambda: now))
+
+    def frame():
+        return led.encode_frame(points, hardware, workers, checkout_camera="cash", checkout_state="G")
+
+    workers[1].last_denial_at = now
+    for expected in [b"BP1:R-RRG\n", b"BP1:RRRRG\n"] * 4:
+        assert frame() == expected
+        now += 0.25
+    assert frame() == b"BP1:RRRRG\n"
+    workers[0].last_denial_at = workers[3].last_denial_at = now
+    assert frame() == b"BP1:-RR-G\n"
+    assert not hardware.commands
+    asyncio.run(hardware.unlock("a", 3, "grant"))
+    assert frame() == b"BP1:GRR-G\n"
+
+
 def test_mapping_by_id_or_unique_name(client):
     store = client.app.state.runtime.store
     assert led.resolve_points(store, ["door-2", "Main entrance"], "demo") == ["door-2", "door-1"]
@@ -55,7 +78,7 @@ def test_five_channel_configuration_limit():
         Config(led_points=list("abcde"), led_checkout_camera="checkout", _env_file=None)
 
 
-def test_checkout_channel_is_independent_of_door_state_and_expires():
+def test_checkout_channel_is_independent_of_door_state_and_expires(monkeypatch):
     hardware = MockController()
     points = list("abcd")
     workers = [SimpleNamespace(config={"access_point_id": p}, status="ONLINE") for p in points]
@@ -69,17 +92,28 @@ def test_checkout_channel_is_independent_of_door_state_and_expires():
         return led.encode_frame(points, hardware, workers, checkout_camera="cashier",
                                 checkout_state=display.checkout_state())
 
-    assert frame() == b"BP1:RRRR-\n"
+    now = 10.0
+    monkeypatch.setattr(led, "time", SimpleNamespace(monotonic=lambda: now))
+    red, dark, green = b"BP1:RRRRR\n", b"BP1:RRRR-\n", b"BP1:RRRRG\n"
+    assert frame() == red
     display.payment_result("another-camera", True)
-    assert frame() == b"BP1:RRRR-\n"
+    assert frame() == red
     display.payment_result("cashier", True)
-    assert frame() == b"BP1:RRRRG\n"
-    display.payment_started("cashier")
-    assert frame() == b"BP1:RRRR-\n"
+    assert frame() == green
+    now += 2.99
+    assert frame() == green
+    now = 13.0
+    assert frame() == red
     display.payment_result("cashier", False)
-    assert frame() == b"BP1:RRRRR\n"
-    display.payment_until -= 4
-    assert frame() == b"BP1:RRRR-\n"
+    for expected in [dark, red] * 4:
+        assert frame() == expected
+        now += 0.25
+    assert frame() == red
+    now += 0.5
+    assert frame() == red
+    display.payment_result("cashier", True)
+    display.payment_started("cashier")
+    assert frame() == red
     display.payment_result("cashier", True)
     cashier.status = "OFFLINE"
     assert frame() == b"BP1:RRRR-\n"
@@ -153,3 +187,30 @@ def test_led_usb_disconnect_and_reconnect(tmp_path, monkeypatch):
         wait_for(lambda: Board.opens == 2 and b"BP1:RR--\n" in frames)
         assert b"BP1:GR--\n" not in frames
     assert frames[-1] == b"BP1:----\n"
+
+
+def test_auto_port_tracks_ch340_and_rejects_ambiguous_devices(monkeypatch):
+    adapter = SimpleNamespace(vid=0x1A86, pid=0x7523, device="COM8")
+    ports = [adapter]
+    monkeypatch.setattr(led.list_ports, "comports", lambda: ports)
+    assert led.find_board_port() == "COM8"
+    adapter.device = "COM9"
+    assert led.find_board_port() == "COM9"
+    ports.append(SimpleNamespace(vid=0x1A86, pid=0x7523, device="COM10"))
+    with pytest.raises(OSError):
+        led.find_board_port()
+
+
+def test_auto_layout_follows_checkout_and_terminals(client):
+    rt = client.app.state.runtime
+    rt.auto_led_layout = True
+    rt.led = led.LedDisplay("auto", [])
+    rt.sync_lanes()
+    assert rt.led.points == ["door-1", "door-2", "door-3", "door-4"]
+    assert rt.led.checkout_camera is None
+    cam = client.post("/api/cameras", json={"name": "POS", "checkout": True}).json()["id"]
+    assert rt.led.checkout_camera == cam
+    rt.led.payment_result(cam, True)
+    assert client.delete("/api/cameras/" + cam).is_success
+    assert rt.led.checkout_camera is None
+    assert rt.led.payment_until == 0

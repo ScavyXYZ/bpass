@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import csv
 import io
 import json
@@ -9,6 +10,7 @@ from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
+import anyio
 from fastapi import (
     APIRouter,
     Depends,
@@ -35,6 +37,7 @@ from app.api.schemas import (
     UserInput,
     VerifyInput,
 )
+from app.cameras.worker import CameraWorker
 from app.core.security import password_hash, password_matches, token_digest
 from app.database.store import uid, utcnow
 from app.services.runtime import Runtime
@@ -126,6 +129,52 @@ def check_usb(rt, values):
         raise HTTPException(409, conflict)
 
 
+@router.post("/cameras/preview", dependencies=[Depends(administrator)])
+async def preview_camera(body: CameraInput, request: Request, rt: Runtime = Depends(runtime)):
+    if body.source == "[configured]" or body.source_type == "file":
+        raise HTTPException(422, "Unsupported preview source")
+    if body.source_type == "synthetic" and rt.config.mode != "demo":
+        raise HTTPException(422, "Synthetic cameras are restricted to demo mode")
+    values = body.model_dump()
+    values.update(id="preview", enabled=True, checkout=False, access_point_id=None)
+    manager = rt.cameras
+    check_usb(rt, values)
+    token = request.cookies.get("facepass_session")
+
+    async def frames():
+        # A temporary capture never enters the database, recognition or payment lanes.
+        worker = CameraWorker(values)
+        try:
+            async with manager.lock:
+                if manager.conflict(values):
+                    return
+                await manager.stop_preview()
+                manager.preview = worker
+                worker.start()
+            deadline = time.monotonic() + 10
+            last_sequence = -1
+            while manager.preview is worker and time.monotonic() < deadline:
+                if worker.status == "ERROR" or await request.is_disconnected():
+                    break
+                user = user_from_token(rt, token)
+                if not user or user["role_id"] != "admin":
+                    break
+                frame = worker.buffer.latest()
+                if frame and frame.sequence != last_sequence:
+                    image = await asyncio.to_thread(worker.jpeg)
+                    if image:
+                        last_sequence = frame.sequence
+                        deadline = time.monotonic() + 5
+                        yield base64.b64encode(image) + b"\n"
+                await asyncio.sleep(0.15)
+        finally:
+            with anyio.CancelScope(shield=True):
+                async with manager.lock:
+                    await manager.stop_preview(worker)
+
+    return StreamingResponse(frames(), media_type="text/plain", headers={"X-Accel-Buffering": "no"})
+
+
 @router.post("/cameras", dependencies=[Depends(administrator)], status_code=201)
 async def add_camera(body: CameraInput, rt: Runtime = Depends(runtime)) -> dict:
     if body.source == "[configured]":
@@ -151,6 +200,10 @@ async def add_camera(body: CameraInput, rt: Runtime = Depends(runtime)) -> dict:
 async def edit_camera(camera_id: str, body: CameraInput, rt: Runtime = Depends(runtime)) -> dict:
     old = require_row(rt, "cameras", camera_id)
     values = body.model_dump()
+    if "access_point_id" not in body.model_fields_set:
+        values["access_point_id"] = old["access_point_id"]
+        if values["access_point_id"] and body.checkout:
+            raise HTTPException(409, "Спочатку від’єднайте камеру в налаштуваннях термінала.")
     if body.source == "[configured]":
         if body.source_type != old["source_type"]:
             raise HTTPException(422, "Changing source type requires a new address")
@@ -399,32 +452,68 @@ def points(rt: Runtime = Depends(runtime)) -> list[dict]:
     return rt.doors()
 
 
-@router.post("/access-points", dependencies=[Depends(administrator)], status_code=201)
-def add_point(body: PointInput, rt: Runtime = Depends(runtime)) -> dict:
-    value = {**body.model_dump(), "id": uid()}
-    with rt.store.transaction() as db:
-        db.execute(
-            "INSERT INTO access_points(id,name,zone_id,enabled,unlock_seconds) "
-            "VALUES (:id,:name,:zone_id,:enabled,:unlock_seconds)",
-            value,
-        )
-        db.execute(
-            "INSERT INTO hardware_devices(id,access_point_id,kind) VALUES (?,?,'mock')", (uid(), value["id"])
-        )
-    rt.store.audit("access_point_added", value["id"])
+async def save_point(rt: Runtime, body: PointInput, point_id: str | None = None):
+    creating = point_id is None
+    point_id = point_id or uid()
+    value = {**body.model_dump(exclude={"camera_ids"}), "id": point_id}
+    async with rt.cameras.lock:
+        if not creating:
+            require_row(rt, "access_points", point_id)
+        changed = {}
+        with rt.store.transaction(immediate=True) as db:
+            if creating:
+                db.execute(
+                    "INSERT INTO access_points(id,name,zone_id,enabled,unlock_seconds) "
+                    "VALUES (:id,:name,:zone_id,:enabled,:unlock_seconds)", value,
+                )
+                db.execute(
+                    "INSERT INTO hardware_devices(id,access_point_id,kind) VALUES (?,?,'mock')",
+                    (uid(), point_id),
+                )
+            else:
+                db.execute(
+                    "UPDATE access_points SET name=:name,zone_id=:zone_id,enabled=:enabled,"
+                    "unlock_seconds=:unlock_seconds WHERE id=:id", value,
+                )
+            if body.camera_ids is not None:
+                selected = set(body.camera_ids)
+                current = {row[0] for row in db.execute(
+                    "SELECT id FROM cameras WHERE access_point_id=?", (point_id,)
+                )}
+                for camera_id in current ^ selected:
+                    if camera_id in rt.verification.active or camera_id in rt.payment_cameras:
+                        raise HTTPException(409, "Камера зайнята. Дочекайтеся завершення перевірки.")
+                    target = point_id if camera_id in selected else None
+                    if target:
+                        updated = db.execute(
+                            "UPDATE cameras SET access_point_id=? WHERE id=? AND checkout=0 "
+                            "AND access_point_id IS NULL", (target, camera_id),
+                        )
+                        if not updated.rowcount:
+                            raise HTTPException(409, "Камера недоступна або вже призначена. Оновіть сторінку.")
+                    else:
+                        db.execute("UPDATE cameras SET access_point_id=NULL WHERE id=?", (camera_id,))
+                    changed[camera_id] = target
+        for camera_id, target in changed.items():
+            worker = rt.cameras.workers.get(camera_id)
+            if worker:
+                worker.config["access_point_id"] = target
+                worker.verification_state = "TURNSTILE_PAUSED"
+                worker.last_denial_at = None
+                worker.overlay = None
+        rt.sync_lanes()
+    rt.store.audit("access_point_added" if creating else "access_point_edited", point_id)
     return value
+
+
+@router.post("/access-points", dependencies=[Depends(administrator)], status_code=201)
+async def add_point(body: PointInput, rt: Runtime = Depends(runtime)) -> dict:
+    return await save_point(rt, body)
 
 
 @router.put("/access-points/{point_id}", dependencies=[Depends(administrator)])
 async def edit_point(point_id: str, body: PointInput, rt: Runtime = Depends(runtime)) -> dict:
-    require_row(rt, "access_points", point_id)
-    value = body.model_dump()
-    rt.store.execute(
-        f"UPDATE access_points SET {','.join(k + '=?' for k in value)} WHERE id=?",
-        (*value.values(), point_id),
-    )
-    rt.store.audit("access_point_edited", point_id)
-    rt.sync_lanes()
+    await save_point(rt, body, point_id)
     return {"ok": True}
 
 
@@ -453,6 +542,7 @@ async def remove_point(
                 rt.lane_tasks.pop(camera).cancel()
                 del rt.gates[camera]
         await rt.hardware.configure(point_id)
+        rt.sync_lanes()
         rt.store.audit("access_point_removed", point_id, actor["id"])
     return {"ok": True}
 
@@ -843,6 +933,7 @@ async def configure_hardware(point_id: str, body: HardwareInput, rt: Runtime = D
         (uid(), point_id, body.kind, value),
     )
     await rt.hardware.configure(point_id)
+    rt.sync_lanes()
     rt.store.audit("hardware_configured", point_id)
     return rt.hardware.snapshot(point_id)
 
@@ -863,6 +954,52 @@ async def demo_camera(
         worker.forced_offline.clear()
     rt.store.audit("demo_" + action, camera_id)
     return {"ok": True}
+
+
+@router.websocket("/cameras/{camera_id}/live")
+async def live_tile(socket: WebSocket, camera_id: str) -> None:
+    from urllib.parse import urlparse
+
+    rt: Runtime = socket.app.state.runtime
+    origin = socket.headers.get("origin")
+    if origin and urlparse(origin).netloc != socket.headers.get("host"):
+        await socket.close(code=4403)
+        return
+    token = socket.cookies.get("facepass_session")
+    worker = rt.cameras.workers.get(camera_id)
+    checked_until = 0.0
+    last_sequence = -1
+    try:
+        while True:
+            now = time.monotonic()
+            if now >= checked_until:
+                user = await asyncio.to_thread(user_from_token, rt, token)
+                if not user or user["role_id"] not in ("admin", "operator", "viewer"):
+                    await socket.close(code=4401)
+                    return
+                if not checked_until:
+                    await socket.accept()
+                checked_until = now + 1
+            if not worker or worker is not rt.cameras.workers.get(camera_id) or worker.status != "ONLINE":
+                await socket.close(code=4404)
+                return
+            frame = worker.buffer.latest()
+            if not frame or frame.sequence == last_sequence:
+                await asyncio.sleep(0.01)
+                continue
+            image = await asyncio.to_thread(worker.jpeg)
+            if not image:
+                await asyncio.sleep(0.02)
+                continue
+            last_sequence = frame.sequence
+            await socket.send_bytes(image)
+            # One frame in flight per tile. Slow browsers skip to the latest frame.
+            if await asyncio.wait_for(socket.receive_text(), timeout=5) != "next":
+                await socket.close(code=1000)
+                return
+            await asyncio.sleep(max(0, 1 / 30 - (time.monotonic() - now)))
+    except (WebSocketDisconnect, RuntimeError, TimeoutError, OSError):
+        return
 
 
 @router.websocket("/ws")

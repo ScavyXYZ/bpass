@@ -151,3 +151,12 @@ dialog .bar h2{flex:1;overflow-wrap:anywhere}
 .readiness-list li{padding:12px 0;border-bottom:1px solid var(--line)}
 .readiness-list small{margin-top:5px;overflow-wrap:anywhere}
 #readiness-report h3{margin-bottom:8px}
+
+#camera-preview .bar{gap:8px;flex-wrap:nowrap;justify-content:space-between}
+#preview-toggle{padding:5px 10px;font-size:14px}
+#camera-frame:not([hidden]){display:block;width:100%;height:min(225px,27dvh);object-fit:contain;background:#14221f;border-radius:6px;margin-top:8px}
+
+.point-cameras{min-width:0;border:1px solid var(--line);border-radius:6px;padding:10px 14px}
+.point-cameras legend{font-weight:600}
+.point-cameras .check{padding:7px 0;flex-wrap:nowrap;overflow-wrap:anywhere}
+.point-cameras small{display:block}

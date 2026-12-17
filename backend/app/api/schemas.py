@@ -55,6 +55,7 @@ class LoginInput(BaseModel):
 
 
 class PointInput(BaseModel):
+    camera_ids: list[str] | None = Field(default=None, max_length=64)
     name: str = Field(min_length=1, max_length=100)
     zone_id: str | None = None
     enabled: bool = True

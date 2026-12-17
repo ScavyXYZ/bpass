@@ -15,6 +15,13 @@ class CameraManager:
         self.vault = vault
         self.workers: dict[str, CameraWorker] = {}
         self.lock = asyncio.Lock()
+        self.preview: CameraWorker | None = None
+
+    async def stop_preview(self, worker=None):
+        # Called under self.lock. A previous request must not stop a newer one.
+        if self.preview and (worker is None or self.preview is worker):
+            await asyncio.to_thread(self.preview.stop)
+            self.preview = None
 
     async def load(self) -> None:
         # Older workspaces may assign the same USB device twice. Prefer the
@@ -45,6 +52,8 @@ class CameraManager:
 
     async def replace(self, config: dict[str, Any]) -> None:
         async with self.lock:
+            if self.preview and config["source_type"] in ("usb", "virtual"):
+                await self.stop_preview()
             old = self.workers.pop(config["id"], None)
             if old:
                 await asyncio.to_thread(old.stop)
@@ -69,6 +78,8 @@ class CameraManager:
                 await asyncio.to_thread(worker.stop)
 
     async def close(self) -> None:
+        async with self.lock:
+            await self.stop_preview()
         await asyncio.gather(*(self.remove(key) for key in list(self.workers)))
 
     def snapshots(self) -> list[dict[str, Any]]:

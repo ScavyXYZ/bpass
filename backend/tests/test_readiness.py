@@ -12,6 +12,9 @@ def prepare(client):
         "/api/payments/credit/demo-1", json={"operation_id": str(uuid4()), "amount": 10000}
     ).is_success
     assert client.put(
+        "/api/access-points/door-4", json={"name": "Door 4", "camera_ids": []}
+    ).is_success
+    assert client.put(
         "/api/cameras/cam-04", json={"name": "Checkout", "checkout": True}
     ).is_success
     deadline = time.monotonic() + 3
