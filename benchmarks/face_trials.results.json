@@ -1,0 +1,104 @@
+{
+  "orl": {
+    "images": 400,
+    "usable": 395,
+    "SPOOF": 395,
+    "references": 40,
+    "queries": 280,
+    "correct": 273,
+    "open_queries": 277,
+    "rejected": 4,
+    "unusable": 3
+  },
+  "paired": {
+    "usable_references": 26,
+    "live_video": {
+      "frames": 2095,
+      "face": 26,
+      "identity": 25,
+      "pad_streak": 25,
+      "match_pad": 25,
+      "clips": 26,
+      "match_pad_motion": 4
+    },
+    "attack": {
+      "frames": 2432,
+      "face": 25,
+      "identity": 25,
+      "clips": 26,
+      "pad_streak": 4,
+      "match_pad": 4
+    }
+  },
+  "speed": {
+    "before": [
+      {
+        "cameras": 1,
+        "fps_limit": 8,
+        "samples": 26,
+        "observation_median_ms": 20.2,
+        "interval_mean_ms": 155.9,
+        "fps_per_camera": 6.41
+      },
+      {
+        "cameras": 4,
+        "fps_limit": 8,
+        "samples": 104,
+        "observation_median_ms": 22.74,
+        "interval_mean_ms": 157.07,
+        "fps_per_camera": 6.37
+      }
+    ],
+    "after": [
+      {
+        "cameras": 1,
+        "fps_limit": 8,
+        "samples": 26,
+        "observation_median_ms": 21.96,
+        "interval_mean_ms": 124.8,
+        "fps_per_camera": 8.01
+      },
+      {
+        "cameras": 4,
+        "fps_limit": 8,
+        "samples": 104,
+        "observation_median_ms": 19.69,
+        "interval_mean_ms": 125.56,
+        "fps_per_camera": 7.96
+      }
+    ]
+  },
+  "previous": {
+    "orl": {
+      "images": 400,
+      "usable": 304,
+      "SPOOF": 304,
+      "references": 33,
+      "queries": 280,
+      "unusable": 78,
+      "correct": 198,
+      "open_queries": 202,
+      "rejected": 4
+    },
+    "paired": {
+      "usable_references": 26,
+      "live_video": {
+        "frames": 2095,
+        "face": 25,
+        "identity": 25,
+        "pad_streak": 25,
+        "match_pad": 25,
+        "clips": 26,
+        "match_pad_motion": 4
+      },
+      "attack": {
+        "frames": 2432,
+        "face": 25,
+        "identity": 25,
+        "clips": 26,
+        "pad_streak": 4,
+        "match_pad": 4
+      }
+    }
+  }
+}

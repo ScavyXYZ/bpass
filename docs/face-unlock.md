@@ -8,10 +8,12 @@ Open `http://127.0.0.1:8001/console/` and log in with your existing administrato
 
 1. In **Користувачі → Змінити**, grant access to the terminal assigned to the camera. Follow the [console guide](console.md) for enrollment.
 2. Open **Термінали → Перегляд**. On a default `run_camera.py` launch the server identifies eligible participants automatically.
-3. Have one consenting participant face the camera in even light and wait for **Прохід дозволено**. Step away before the next attempt.
+3. Have one consenting participant face the camera in even light, turn slightly to either side, look straight again and wait for **Прохід дозволено**. Step away before the next attempt.
 4. Check **Журнал** for a photo, terminal, direction and time. A grant is not proof of physical passage.
 
 ## Decision rules
+
+Production enrollment, verification, automatic entry and checkout also require a center–turn–center motion within eight seconds. This predictable gesture cannot guarantee protection against replay. [Test procedure and results (Ukrainian)](recognition-uk.md).
 
 Both PAD models must predict class 1 (live) above the configured threshold (default 0.90). The displayed score is the lower live-class softmax output, not a calibrated probability. Three distinct camera frames must consecutively match the same eligible template and pass PAD. Poor/no-face/uncertain observations reset the sequence. Mismatch and confident spoof classification deny; uncertainty waits within the session timeout and never authorizes access.
 

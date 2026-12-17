@@ -1,5 +1,7 @@
 # Benchmark results
 
+Див. також [виміри точності на ORL, перевірку друкованих фото та швидкість одного й чотирьох потоків](recognition-uk.md).
+
 Raw measurements and environment metadata: [`benchmarks/results.json`](../benchmarks/results.json). Baseline before capture cadence adjustment: [`results.initial.json`](../benchmarks/results.initial.json).
 
 Command: `python benchmarks/run.py --seconds 5 --cameras 1 2 4 8 16` on Windows, Python 3.14, RTX 4060 visible to system telemetry. Each scale uses a separate temporary database and camera set, 1280×720 synthetic frames at target 30 capture FPS, one shared scheduler, repeated deterministic 1:1 demo verifications, JPEG encoding for every camera and real SQLite/event writes. Enrollment warms the pipeline before timing.

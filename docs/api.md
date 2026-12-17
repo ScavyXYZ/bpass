@@ -19,6 +19,7 @@ Invoke-RestMethod http://127.0.0.1:8000/api/cameras -WebSession $session
 | `/api/passage-terminals` | GET filter choices including deleted terminals with retained passages | Operator |
 | `/api/passages` | GET `?point=ID&direction=in&page=1`. Omit filters for all directions and terminals. Returns `items` newest first (25 per page) and `more` | Operator |
 | `/api/passages/{event_id}/photo` | GET JPEG for a retained grant | Operator |
+| `/api/cameras/preview` | POST a camera configuration for up to 10 seconds of temporary preview without enrollment, recognition or database changes | Admin |
 | `/api/cameras/devices` | GET Windows DirectShow device names and indices without starting capture | Admin |
 | `/api/users` | Search/role filter, create, edit, delete personal data. Omitting `identifier` on POST generates a unique six-digit code returned with `id`. Omitting it on PUT keeps the current code. | Read: viewer; write: admin |
 | `/api/roles`, `/api/groups` | Fixed console roles; group list/create and membership PUT/DELETE | Read: viewer; groups write: admin |
@@ -39,6 +40,10 @@ When creating or updating a member, `terminal_ids` sets the direct unrestricted 
 With explicit consent to hands-free recognition and passage photos the console sends `"hands_free": true` in the enrollment request. Poll `GET /api/verification/{session_id}` or cancel with `POST /api/enrollment/{session_id}/cancel`. The automatic lane runs on the server independently of open browser tabs.
 
 Enrollment requires JSON `{ "user_id":"demo-1", "camera_id":"cam-01", "consent":true }`. Poll returned session ID until `finished_at` is set. Successful enrollment terminates as `STANDBY` with reason `Enrollment complete`; it never opens the door.
+
+When creating or editing a terminal, send `camera_ids` with the complete list of entrance cameras. Omitting this field on edit keeps existing links. An empty array detaches all cameras. Detach a camera from its previous terminal before assigning it elsewhere. Busy, checkout and already assigned cameras cannot be newly linked (HTTP 409).
+
+Production face enrollment, verification, checkout and walk-up entry require a center–turn–center gesture in addition to the live-frame checks. See the [decision rules](face-unlock.md).
 
 Verification example: `{ "identifier":"FP-1001", "camera_id":"cam-01", "method":"face", "demo_result":"match" }`. Demo outcomes: `match`, `mismatch`, `spoof`, `uncertain`. Production does not consume `demo_result`. PIN uses `method:"pin"` and `pin:"123451"` in the demo. An NFC/QR identifier is a claim, not proof of identity; verification is still required.
 

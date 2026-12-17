@@ -6,7 +6,7 @@ Mock is the default for every access point and is always required in demo mode. 
 
 ## ESP32 LED display
 
-The [USB LED simulator](../firmware/led/README.md) mirrors up to four mock terminals on a separate board. It is independent of the actuator protocol below. Keep the terminal configured as mock. The optional LED port is dedicated to the display and cannot be shared with another controller. Demo mode may send colors to this display while all lock operations remain simulated.
+The [USB LED simulator](../firmware/led/README.md) shows up to four mock terminals and a dedicated fifth checkout channel on a classic ESP32. It is independent of the actuator protocol below. Keep the terminal configured as mock. The optional LED port is dedicated to the display and cannot be shared with another controller. Demo mode may send colors to this display while all lock operations remain simulated.
 
 ## ESP32 model door
 
