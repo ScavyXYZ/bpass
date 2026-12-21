@@ -48,6 +48,44 @@ def test_context_crop_keeps_bgr_raw_pixels_and_bounds():
         crop_tensor(frame, [-1, 0, 60, 80], 2.7)
 
 
+@pytest.mark.parametrize(
+    "wide,detail,expected,calls",
+    [
+        ((9, 9), (9, 9), "LIVE", 4),
+        ((9, 9), (9, -9), "UNKNOWN", 4),
+        ((9, 9), (-9, -9), "SPOOF", 4),
+        ((-9, -9), (9, 9), "SPOOF", 2),
+        ((9, -9), (9, 9), "UNKNOWN", 2),
+        ((0, 0), (9, 9), "UNKNOWN", 2),
+        ((9, float("nan")), (9, 9), "UNKNOWN", 2),
+    ],
+)
+def test_large_crop_requires_context_and_two_detail_votes(wide, detail, expected, calls):
+    provider = MiniFASLiveness.__new__(MiniFASLiveness)
+    provider.model_id = "fixture"
+    provider.threshold = 0.90
+    values = iter((*wide, *detail))
+    inputs = []
+
+    def predict(_, tensors):
+        inputs.append(tensors["x"])
+        value = next(values)
+        return [np.array([[0, value, -9]], dtype=np.float32)]
+
+    session = SimpleNamespace(get_inputs=lambda: [SimpleNamespace(name="x")], run=predict)
+    provider.sessions = [session, session]
+    image = np.random.default_rng(8).integers(0, 256, (1280, 960, 3), dtype=np.uint8)
+    result = provider.assess(image, [240, 300, 480, 640])
+    assert result.result == expected
+    assert len(inputs) == calls
+    if calls == 4:
+        assert not np.array_equal(inputs[2], inputs[3])
+    inputs.clear()
+    values = iter((9, 9))
+    provider.assess(image[:720], [240, 100, 480, 480])
+    assert len(inputs) == 2
+
+
 def test_missing_or_disabled_pad_fails_closed(tmp_path):
     config = Config(liveness_v2=tmp_path / "missing-v2", liveness_v1se=tmp_path / "missing-v1")
     provider = load_liveness(config)
@@ -107,14 +145,26 @@ def manager(tmp_path):
     return value, value.active["cam-01"], observation, session["id"]
 
 
+def fresh_observation(obs, index):
+    # Distinct frame vectors from a stationary face with no head gesture.
+    from dataclasses import replace
+
+    vector = obs.embedding.copy()
+    vector[0] += 0.0001 * index
+    return replace(obs, embedding=vector, pose=0.0)
+
+
 @pytest.fixture
 def lane(manager):
     m, _, obs, _ = manager
     asyncio.run(m.cancel_camera("cam-01", "End manual setup"))
     m.config.turnstile_users = ["FP-1001", "FP-1002"]
+    sequence = 0
+
     def observe(image):
-        obs.pose = 0.22 if gate.count == 1 else 0.0
-        return obs
+        nonlocal sequence
+        sequence += 1
+        return fresh_observation(obs, sequence)
 
     m.engine.observe = observe
     worker = m.cameras.workers["cam-01"]
@@ -125,6 +175,40 @@ def lane(manager):
         await gate.tick()
 
     return m, obs, gate, worker, frame
+
+
+def test_classic_lane_needs_three_live_matches(lane):
+    m, obs, gate, _, frame = lane
+    m.config.classic_checks = True
+    gate.reset()
+    obs.liveness_score = 0.92
+
+    async def run():
+        await frame()
+        await frame()
+        assert not m.hardware.commands
+        await frame()
+        assert len(m.hardware.commands) == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("live", ["UNKNOWN", "LIVE", "SPOOF"])
+def test_classic_enrollment_without_motion(manager, live):
+    m, session, obs, _ = manager
+    m.config.classic_checks = True
+    session.kind = "enroll"
+    m.store.execute("DELETE FROM biometric_templates")
+    obs.liveness = live
+
+    async def run():
+        for i in range(3):
+            session.last_sample_at = 0
+            await m.process(session, fresh_observation(obs, i))
+
+    asyncio.run(run())
+    assert bool(m.store.one("SELECT user_id FROM biometric_templates")) == (live != "SPOOF")
+    assert not m.hardware.commands
 
 
 def test_walk_up_one_command_until_clear(lane):
@@ -144,7 +228,7 @@ def test_walk_up_one_command_until_clear(lane):
         empty = Observation("WAITING_FOR_IDENTIFIER", "No face in frame")
         await gate.process(worker, empty, 1)
         await gate.process(worker, empty, 2.1)
-        for _ in range(3):
+        for _ in range(m.config.passive_frames):
             await frame()
         assert len(m.hardware.commands) == 2
 
@@ -170,8 +254,8 @@ def test_walk_up_denials(lane, case):
     m, obs, gate, worker, frame = lane
 
     async def run():
-        await frame()
-        await frame()
+        for _ in range(m.config.passive_frames - 1):
+            await frame()
         if case == "ambiguous":
             m.store.insert(
                 "consent_records", dict(id="c2", user_id="demo-2", granted_at=utcnow(), policy_version="1")
@@ -226,9 +310,7 @@ def test_two_lanes_share_search_but_not_grants(lane, protocol):
     m.cameras.workers["cam-02"] = ip
 
     async def run():
-        for pose in (0.0, 0.22, 0.0):
-            obs.pose = pose
-            m.engine.observe = lambda image: obs
+        for _ in range(m.config.passive_frames):
             ip.buffer.publish(np.zeros((2, 2, 3), np.uint8))
             await asyncio.gather(frame(), other.tick())
         assert m.hardware.snapshot("door-1")["state"] == "UNLOCKED"
@@ -244,21 +326,19 @@ def test_two_lanes_share_search_but_not_grants(lane, protocol):
     asyncio.run(run())
 
 
-def test_face_unlock_only_after_three_live_matches(manager):
+def test_face_unlock_after_distinct_live_matches_without_turn(manager):
     value, session, observation, session_id = manager
 
     async def run():
-        for pose in (0.0, 0.22):
-            observation.pose = pose
-            await value.process(session, observation)
+        for i in range(value.config.passive_frames - 1):
+            await value.process(session, fresh_observation(observation, i))
             assert value.hardware.snapshot("door-1")["state"] == "LOCKED"
-        observation.pose = 0.0
-        await value.process(session, observation)
+        await value.process(session, fresh_observation(observation, value.config.passive_frames))
 
     asyncio.run(run())
     result = value.get(session_id)
     assert result["state"] == "ACCESS_GRANTED"
-    assert result["consecutive_live"] == 3
+    assert result["consecutive_live"] == value.config.passive_frames
     assert value.hardware.snapshot("door-1")["state"] == "UNLOCKED"
     assert value.store.one("SELECT method,simulated FROM access_events")["method"] == "face"
 
@@ -307,11 +387,10 @@ def test_spoof_mismatch_or_revoked_permission_never_opens(manager, failure):
         value.store.execute("DELETE FROM permissions WHERE user_id='demo-1'")
 
     async def run():
-        for pose in (0.0, 0.22, 0.0):
-            observation.pose = pose
+        for i in range(value.config.passive_frames):
             if session.camera_id not in value.active:
                 break
-            await value.process(session, observation)
+            await value.process(session, fresh_observation(observation, i))
 
     asyncio.run(run())
     assert value.get(session_id)["state"] in ("LIVENESS_FAILED", "ACCESS_DENIED")
@@ -384,3 +463,96 @@ def test_rigid_photo_motion_and_stale_gestures():
     assert not check.check(obs, 4.0)
     obs.pose = 0
     assert not check.check(obs, 5.0)
+
+
+def test_passive_confirmation_rejects_replays_gaps_and_weak_scores(manager):
+    from app.vision.passive import PassivePresence
+
+    _, _, obs, _ = manager
+    check = PassivePresence()
+    for i in range(12):
+        assert check.push(fresh_observation(obs, i % 2), i / 10) <= 2
+    assert check.push(obs, 3.0) == 1
+    for score in [None, 0.89, float("nan"), 1.1]:
+        weak = fresh_observation(obs, 2)
+        weak.liveness_score = score
+        assert check.push(weak, 3.1) == 0
+    assert check.push(obs, 3.2) == 1
+
+
+@pytest.mark.parametrize(
+    "scores,interval,expected",
+    [
+        ([0.99, 0.95, 0.91, 0.97, 0.93], 0.16, False),
+        ([0.953, 0.983, 0.991, 0.962, 0.936, 0.906], 1 / 6, False),
+        ([0.996, 0.997, 0.966, 0.909, 0.952, 0.970], 1 / 6, False),
+        ([0.96, 0.99, 0.95, 0.91, 0.97, 0.96], 0.125, True),
+        ([0.99, 0.95, 0.91, 0.97, 0.93], 0.08, False),
+        ([0.99, 0.95, 0.91, 0.97, 0.93, 0.98, 0.96], 0.08, False),
+        ([0.97] * 4 + [0.99] + [0.96] * 4, 0.08, False),
+        ([0.99, 0.91, 0.91, 0.91, 0.91], 0.16, False),
+        ([0.98] * 8, 0.125, False),
+        ([0.99, 0.98, 0.89, 0.99, 0.96], 0.125, False),
+        ([0.99] + [0.96] * 5, 0.125, False),
+    ],
+)
+def test_passive_window(manager, scores, interval, expected):
+    from app.vision.passive import PassivePresence
+
+    _, session, obs, _ = manager
+    session.passive = PassivePresence()
+    for i, score in enumerate(scores):
+        sample = fresh_observation(obs, i)
+        sample.liveness_score = score
+        session.passive.push(sample, i * interval)
+    assert session.passive.confirmed(5) is expected
+    assert not session.passive.confirmed(10)
+
+
+@pytest.mark.parametrize("bad", ["SPOOF", "UNKNOWN"])
+def test_passive_window_resets_on_model_disagreement(manager, bad):
+    from app.vision.passive import PassivePresence
+
+    _, session, obs, _ = manager
+    session.passive = PassivePresence()
+    for i in range(5):
+        sample = fresh_observation(obs, i)
+        if i == 3:
+            sample.liveness = bad
+        session.passive.push(sample, i / 8)
+    assert not session.passive.confirmed(5)
+
+
+def test_continuous_live_window_unlocks_without_pose_change(lane):
+    import time
+
+    manager, obs, gate, worker, _ = lane
+
+    async def run():
+        start = time.monotonic() - 0.625
+        for i, score in enumerate([0.96, 0.91, 0.995, 0.97, 0.94, 0.98]):
+            sample = fresh_observation(obs, i)
+            sample.liveness_score = score
+            assert not manager.hardware.commands
+            await gate.process(worker, sample, start + i * 0.125)
+        assert worker.verification_state == "ACCESS_GRANTED"
+        assert len(manager.hardware.commands) == 1
+
+    asyncio.run(run())
+
+
+def test_checkout_still_requires_strong_scores_on_every_frame(manager):
+    from app.vision.passive import PassivePresence
+
+    _, _, obs, _ = manager
+    entry, checkout = PassivePresence(), PassivePresence(strict=True)
+    for i, score in enumerate([0.99, 0.99, 0.99, 0.97, 0.99, 0.99]):
+        sample = fresh_observation(obs, i)
+        sample.liveness_score = score
+        for check in (entry, checkout):
+            check.push(sample, i * 0.125)
+    assert entry.confirmed(5)
+    assert not checkout.confirmed(5)
+    for i in range(6, 9):
+        checkout.push(fresh_observation(obs, i), i * 0.16)
+    assert checkout.confirmed(5)

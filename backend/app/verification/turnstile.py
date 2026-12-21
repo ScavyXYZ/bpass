@@ -4,8 +4,9 @@ import asyncio
 import logging
 import time
 
+from app.database.store import utcnow
 from app.verification.gallery import Gallery
-from app.vision.motion import HeadTurn
+from app.vision.passive import PassivePresence
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ class Turnstile:
         self.reset()
 
     def reset(self):
-        self.motion = HeadTurn()
+        self.passive = PassivePresence(classic=bool(self.manager and self.manager.config.classic_checks))
         self.candidate = None
         self.count = 0
         self.empty_since = None
@@ -113,6 +114,9 @@ class Turnstile:
         # Continuous recognition produces many observations for one visitor.
         if not self.rejection_shown:
             worker.last_denial_at = time.monotonic()
+            self.manager.board_alerts.appendleft(dict(
+                created_at=utcnow(), camera_id=self.camera, point=self.point, result=worker.verification_state
+            ))
             self.rejection_shown = True
 
     async def process(self, worker, obs, timestamp, image=None):
@@ -160,12 +164,9 @@ class Turnstile:
         if candidate != self.candidate:
             self.reset()
             self.candidate = candidate
-        self.count += 1
-        worker.verification_state = "VERIFYING"
-        if not self.motion.check(obs, timestamp):
-            worker.verification_state = self.motion.prompt
-            return
-        if self.count < m.config.liveness_live_frames:
+        self.count = self.passive.push(obs, timestamp)
+        worker.verification_state = "VERIFYING" if self.count else "CHECKING_QUALITY"
+        if not self.passive.confirmed(m.config.passive_frames):
             return
         if not self.eligible(worker) or m.hardware.snapshot(self.point)["state"] != "LOCKED":
             self.reset()
@@ -173,11 +174,10 @@ class Turnstile:
         self.latched = True
         m.create({"id": candidate[0]}, self.camera)
         session = m.active[self.camera]
-        session.live_matches = self.count - 1
-        session.motion = self.motion
+        session.passive = self.passive
         self.reset()
         try:
-            await m.process(session, obs, image)
+            await m.process(session, obs, image, captured_at=timestamp)
             self.decision_at = time.monotonic()
             self.display = worker.verification_state
         finally:

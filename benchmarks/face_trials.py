@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app.core.config import Config
 from app.vision.engine import VisionEngine
 from app.vision.motion import HeadTurn
+from app.vision.passive import PassivePresence
 from app.verification.gallery import Gallery
 
 data = ROOT / "artifacts/eval"
@@ -71,15 +72,15 @@ def still_test(engine, cfg):
     return dict(counts)
 
 
-def sample(path):
+def sample(path, hz=8):
     cap = cv2.VideoCapture(str(path))
     try:
         fps = cap.get(cv2.CAP_PROP_FPS)
         if not cap.isOpened() or not fps > 0:
             raise ValueError(path.name)
         index = 0
-        for k in range(96):
-            target = round(k * fps / 8)
+        for k in range(round(12 * hz)):
+            target = round(k * fps / hz)
             if target < index:
                 continue
             while index < target:
@@ -95,13 +96,19 @@ def sample(path):
         cap.release()
 
 
-def clip_test(engine, cfg, path, reference):
+def clip_test(engine, cfg, path, reference, hz=8):
     stats = Counter()
     motion = HeadTurn()
+    passive = PassivePresence()
+    stats["passive_pass"] = stats["strict_pass"] = 0
+    strict = PassivePresence(strict=True)
+    checkout_blocked = False
+    stats["checkout_before_spoof"] = 0
     live = matched = 0
-    for t, image in sample(path):
+    for t, image in sample(path, hz):
         obs = engine.observe(image)
         stats["frames"] += 1
+        checkout_blocked |= obs.liveness == "SPOOF"
         valid = obs.embedding is not None
         if valid:
             stats["face"] = 1
@@ -115,7 +122,17 @@ def clip_test(engine, cfg, path, reference):
             matched = 0
         if not matched:
             motion.reset()
+            passive.reset()
+            strict.reset()
         else:
+            strict.push(obs, t)
+            if strict.confirmed(cfg.passive_frames):
+                stats["strict_pass"] = 1
+                if not checkout_blocked:
+                    stats["checkout_before_spoof"] = 1
+            passive.push(obs, t)
+            if passive.confirmed(cfg.passive_frames):
+                stats["passive_pass"] = 1
             complete = motion.check(obs, t)
             if matched >= cfg.liveness_live_frames:
                 stats["match_pad"] = 1
@@ -127,7 +144,7 @@ def clip_test(engine, cfg, path, reference):
     return stats
 
 
-def paired_test(engine, cfg):
+def paired_test(engine, cfg, hz=8):
     folder = data / "paired"
     scores = {name: Counter() for name in ("live_video", "attack")}
     refs = 0
@@ -138,7 +155,7 @@ def paired_test(engine, cfg):
         reference = engine.observe(image).embedding
         refs += int(reference is not None)
         for name, stats in scores.items():
-            stats.update(clip_test(engine, cfg, next((folder / name).glob(f"{index}.*")), reference))
+            stats.update(clip_test(engine, cfg, next((folder / name).glob(f"{index}.*")), reference, hz))
         print(index, scores, flush=True)
     return {"usable_references": refs, **scores}
 
@@ -147,7 +164,12 @@ if __name__ == "__main__":
     cfg = Config(_env_file=None, mode="production", device="cuda")
     engine = VisionEngine(cfg)
     assert engine.ready and engine.liveness.status()["available"]
-    for key, test in [("orl", still_test), ("paired", paired_test)]:
+    trials = [("orl", still_test), ("paired", paired_test)]
+    if "stand" in sys.argv[1:]:
+        trials.append(("stand", lambda engine, cfg: paired_test(engine, cfg, 6)))
+    if "checkout" in sys.argv[1:]:
+        trials.append(("checkout", lambda engine, cfg: paired_test(engine, cfg, 12.5)))
+    for key, test in trials:
         if len(sys.argv) > 1 and key not in sys.argv[1:]:
             continue
         result = test(engine, cfg)

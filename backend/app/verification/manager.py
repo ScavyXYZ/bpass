@@ -1,5 +1,6 @@
 import time
 import threading
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -14,6 +15,7 @@ from app.database.store import Store, uid, utcnow
 from app.events.bus import EventBus
 from app.hardware.controller import HardwareController
 from app.vision.motion import HeadTurn
+from app.vision.passive import PassivePresence
 from app.vision.engine import Observation, VisionEngine
 
 
@@ -29,6 +31,7 @@ class ActiveSession:
     samples: list[np.ndarray] = field(default_factory=list)
     last_sample_at: float = 0
     live_matches: int = 0
+    passive: PassivePresence = field(default_factory=lambda: PassivePresence(strict=True))
     motion: HeadTurn = field(default_factory=HeadTurn)
     hands_free: bool = False
     photo: bytes | None = None
@@ -50,6 +53,7 @@ class VerificationManager:
         self.engine, self.vault, self.access = engine, vault, access
         self.hardware, self.bus = hardware, bus
         self.active: dict[str, ActiveSession] = {}
+        self.board_alerts = deque(maxlen=12)
         self.creation_lock = threading.RLock()
         self.last_e2e_ms = 0.0
 
@@ -85,6 +89,7 @@ class VerificationManager:
         if self.config.mode == "production" and not self.engine.ready:
             raise ValueError(self.engine.error or "Real face models are not loaded")
         session = ActiveSession(uid(), user["id"], camera_id, point, kind, demo_result)
+        session.passive = PassivePresence(strict=True, classic=self.config.classic_checks)
         self.store.insert(
             "verification_sessions",
             dict(
@@ -206,7 +211,9 @@ class VerificationManager:
         if session:
             await self.finish(session, False, reason, "VERIFICATION_FAILED")
 
-    async def process(self, session: ActiveSession, observation: Observation, image=None) -> None:
+    async def process(
+        self, session: ActiveSession, observation: Observation, image=None, *, captured_at: float | None = None
+    ) -> None:
         if self.active.get(session.camera_id) is not session:
             return
         worker = self.cameras.workers.get(session.camera_id)
@@ -217,8 +224,10 @@ class VerificationManager:
             await self.finish(session, False, observation.reason, "ERROR")
             return
         if observation.embedding is None or observation.state != "VERIFYING":
+            session.passive.reset()
             session.motion.reset()
-            session.samples.clear()
+            if not self.config.classic_checks:
+                session.samples.clear()
             session.live_matches = 0
             self.store.execute(
                 "UPDATE verification_sessions SET consecutive_live=0,face_match=NULL,similarity=NULL,liveness='UNKNOWN',liveness_score=NULL,liveness_reason=? WHERE id=?",
@@ -242,7 +251,10 @@ class VerificationManager:
             await self.finish(session, False, "Consent revoked", "VERIFICATION_FAILED")
             return
         if session.kind == "enroll":
-            real = self.config.mode == "production"
+            if self.config.classic_checks and observation.liveness == "SPOOF":
+                await self.finish(session, False, "Liveness failed", "LIVENESS_FAILED")
+                return
+            real = self.config.mode == "production" and not self.config.classic_checks
             if real and observation.liveness != "LIVE":
                 session.samples.clear()
                 session.motion.reset()
@@ -313,7 +325,7 @@ class VerificationManager:
             await self.finish(session, False, "Template decryption or comparison failed", "ERROR")
             return
         if observation.liveness != "LIVE":
-            session.motion.reset()
+            session.passive.reset()
             session.live_matches = 0
             self.store.execute(
                 "UPDATE verification_sessions SET consecutive_live=0 WHERE id=?", (session.id,)
@@ -345,20 +357,19 @@ class VerificationManager:
             )
             await self.finish(session, False, "Face mismatch")
             return
-        session.live_matches += 1
+        session.live_matches = (
+            1 if self.config.mode == "demo" else session.passive.push(observation, captured_at)
+        )
         self.store.execute(
             "UPDATE verification_sessions SET consecutive_live=? WHERE id=?",
             (session.live_matches, session.id),
         )
-        required = 1 if self.config.mode == "demo" else self.config.liveness_live_frames
-        if self.config.mode == "production" and not session.motion.check(observation):
-            self.transition(session, "VERIFYING", session.motion.prompt)
-            return
-        if session.live_matches < required:
+        required = 1 if self.config.mode == "demo" else self.config.passive_frames
+        if self.config.mode == "production" and not session.passive.confirmed(required):
             self.transition(
                 session,
                 "VERIFYING",
-                f"Face matched; live presence confirmed {session.live_matches}/{required} frames",
+                f"Face matched; checking live presence ({session.live_matches} frames)",
             )
             return
         if image is not None:

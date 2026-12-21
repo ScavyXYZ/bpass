@@ -11,7 +11,7 @@ from app.api.auth import administrator, operator, runtime, user_from_token
 from app.database.store import utcnow
 from app.services.runtime import Runtime
 from app.verification.manager import ActiveSession
-from app.vision.motion import HeadTurn
+from app.vision.passive import PassivePresence
 
 router = APIRouter(prefix="/payments", tags=["payments"])
 
@@ -138,7 +138,8 @@ async def identify(rt, body, worker, request):
         raise HTTPException(409, "Немає зареєстрованих облич із дозволом на оплату")
     start = last = time.monotonic()
     candidate = sequence = None
-    motion = HeadTurn()
+    # A longer, mixed-score sequence did not improve checkout validation.
+    passive = PassivePresence(strict=True, classic=rt.config.classic_checks)
     count = 0
     reason = "Обличчя не видно"
     next_frame = start
@@ -178,13 +179,13 @@ async def identify(rt, body, worker, request):
             reason = "Обличчя не розпізнано або оплату не дозволено"
             continue
         if not count or match != candidate:
-            motion.reset()
-        count = count + 1 if match == candidate else 1
+            passive.reset()
         candidate = match
-        if not demo and not motion.check(obs, frame.timestamp):
-            reason = "Подивіться прямо, трохи поверніть голову вбік і поверніться до центру"
-            continue
-        if count >= rt.config.liveness_live_frames:
+        count = count + 1 if demo else passive.push(obs, frame.timestamp)
+        required = rt.config.liveness_live_frames if demo else rt.config.passive_frames
+        reason = "Не вдалося підтвердити живу присутність. Погляньте в камеру при рівному освітленні"
+        confirmed = count >= required if demo else passive.confirmed(required)
+        if confirmed:
             if time.monotonic() - start > 12:
                 break
             return candidate
@@ -226,6 +227,9 @@ async def charge(
             rt.led.payment_result(camera, receipt["kind"] == "paid")
         return receipt
     except (Exception, asyncio.CancelledError):
+        rt.verification.board_alerts.appendleft(dict(
+            created_at=utcnow(), camera_id=camera, result="PAYMENT_FAILED"
+        ))
         if rt.led:
             rt.led.payment_result(camera, False)
         raise

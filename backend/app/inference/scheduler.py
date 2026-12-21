@@ -63,10 +63,13 @@ class InferenceScheduler:
                         frame.timestamp < session.started or time.monotonic() - frame.timestamp > 0.75
                     ):
                         session.motion.reset()
+                        session.passive.reset()
                         session.live_matches = 0
                         session.samples.clear()
                         continue
-                    await self.verification.process(session, observation, frame.image)
+                    await self.verification.process(
+                        session, observation, frame.image, captured_at=frame.timestamp
+                    )
                 except Exception:
                     self.errors += 1
                     logger.exception("inference_session_failed")

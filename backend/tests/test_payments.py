@@ -2,6 +2,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
+import pytest
+
 from conftest import completed
 from app.api.payments import Charge, record
 
@@ -39,6 +41,10 @@ def test_checkout_led_tracks_committed_payment_and_not_receipt_retries(client):
     payment = operation(camera_id=cam, demo_user=user)
     assert client.post("/api/payments/charge", json=payment).json()["kind"] == "paid"
     assert rt.led.checkout_state() == "G"
+    board = client.get("/api/system/board").json()
+    assert board["slots"][4]["light"] == "G"
+    assert board["events"][0]["result"] == "paid"
+    assert "balance" not in board["events"][0]
     deadline = rt.led.payment_until
     assert client.post("/api/payments/charge", json=payment).json()["kind"] == "paid"
     assert rt.led.payment_until == deadline
@@ -47,6 +53,9 @@ def test_checkout_led_tracks_committed_payment_and_not_receipt_retries(client):
     assert rt.led.checkout_state() == "R"  # Historical receipts do not replay green.
     assert client.post("/api/payments/charge", json=operation(1, camera_id=cam, demo_user=user)).json()["kind"] == "insufficient"
     assert rt.led.payment_state == "R"
+    board = client.get("/api/system/board").json()
+    assert board["slots"][4]["light"] == "blink"
+    assert [ev["result"] for ev in board["events"]] == ["insufficient", "paid"]
     assert not rt.hardware.mock.commands
 
 
@@ -128,7 +137,8 @@ def test_concurrent_charge_never_overdraws(client):
     assert client.get("/api/payments").json()[0]["balance"] == 250
 
 
-def test_production_face_search_without_claimed_user(client, monkeypatch):
+@pytest.mark.parametrize("classic", [False, True])
+def test_production_face_search_without_claimed_user(client, monkeypatch, classic):
     """Feed controlled observations through the production 128-dimensional gallery."""
     from types import SimpleNamespace
 
@@ -138,6 +148,7 @@ def test_production_face_search_without_claimed_user(client, monkeypatch):
 
     camera, member = setup_checkout(client)
     rt = client.app.state.runtime
+    monkeypatch.setattr(rt.config, "classic_checks", classic)
     vector = np.eye(1, 128, dtype=np.float32)[0]
     rt.store.execute(
         "UPDATE biometric_templates SET encrypted=?,model='fixture' WHERE user_id=?",
@@ -158,7 +169,9 @@ def test_production_face_search_without_claimed_user(client, monkeypatch):
 
     def observe(image):
         observations.append(1)
-        return Observation("VERIFYING", "test", vector, liveness="LIVE", pose=0.22 if len(observations) == 2 else 0.0)
+        frame_vector = vector.copy()
+        frame_vector[1] += len(observations) * 0.0001
+        return Observation("VERIFYING", "test", frame_vector, liveness="LIVE", liveness_score=0.92 if classic else 0.999, pose=0.0)
 
     model = SimpleNamespace(
         model_id="fixture",
@@ -174,7 +187,7 @@ def test_production_face_search_without_claimed_user(client, monkeypatch):
     assert client.post(url, json=operation(250, camera_id=camera, user_id=member)).status_code == 422
     receipt = client.post(url, json=operation(250, camera_id=camera)).json()
     assert receipt["user_id"] == member and receipt["balance"] == 250
-    assert len(observations) == rt.config.liveness_live_frames
+    assert len(observations) == rt.config.passive_frames
     model.observe = lambda image: Observation("VERIFYING", "test", vector, liveness="SPOOF")
     assert client.post(url, json=operation(100, camera_id=camera)).status_code == 409
     assert client.get("/api/payments").json()[0]["balance"] == 250

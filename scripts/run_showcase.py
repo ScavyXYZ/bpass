@@ -46,7 +46,7 @@ def main(argv=None):
     from app.vision.engine import VisionEngine
 
     config = Config(
-        _env_file=None, mode="production", prototype=True, device=args.device,
+        _env_file=None, mode="production", prototype=True, classic_checks=True, device=args.device,
         data_dir=args.data_dir.resolve(), turnstile_users=[], turnstile_file=None,
         led_port=args.led_port,
         led_points=[f"showcase-door-{i}" for i in range(1, len(args.usb or []))],

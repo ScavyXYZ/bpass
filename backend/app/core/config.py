@@ -29,6 +29,7 @@ class Config(BaseSettings):
     max_cameras: int = Field(default=16, ge=1, le=64)
     turnstile_users: list[str] = Field(default_factory=list)
     prototype: bool = False
+    classic_checks: bool = False
     turnstile_file: Path | None = None
     turnstile_cameras: list[str] = Field(default_factory=lambda: ["webcam-local"])
 
@@ -47,6 +48,14 @@ class Config(BaseSettings):
 
     turnstile_threshold: float = Field(default=0.60, ge=0.5, le=1)
     turnstile_margin: float = Field(default=0.08, ge=0.01, le=1)
+
+    @property
+    def passive_frames(self) -> int:
+        from app.vision.passive import PassivePresence
+
+        if self.classic_checks:
+            return self.liveness_live_frames
+        return max(self.liveness_live_frames, PassivePresence.minimum_frames)
 
     @property
     def directory(self) -> Path:

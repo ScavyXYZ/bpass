@@ -68,7 +68,7 @@ def main() -> int:
     if pad["available"]:
         print(
             f"MiniFASNet: {pad['provider']}. Face unlock requires "
-            f"{config.liveness_live_frames} consecutive LIVE matches, a head turn and a valid permission.",
+            f"{config.passive_frames} distinct LIVE matches and a valid permission.",
             flush=True,
         )
     else:

@@ -58,6 +58,35 @@ def test_upscaled_face_retains_detail_at_recognition_scale(tmp_path):
     assert calls == [(True, [160, 160, 320, 320])]
 
 
+def test_mirrored_views_are_one_observation_with_original_pad(tmp_path):
+    from types import SimpleNamespace
+
+    from app.vision.liveness import LivenessAssessment
+
+    engine = VisionEngine(Config(detector=tmp_path / "missing"))
+    image = np.random.default_rng(4).integers(0, 256, (1024, 1024, 3), dtype=np.uint8)
+    box = np.array([[64, 64, 128, 128] + [0] * 10 + [0.99]], np.float32)
+    views, checks = [], []
+
+    def describe(view):
+        views.append(view.copy())
+        return np.array([3, 0] if len(views) == 1 else [0, 4], dtype=np.float32)
+
+    def assess(frame, bounds):
+        checks.append((frame is image, bounds))
+        return LivenessAssessment("SPOOF")
+
+    engine.detector = SimpleNamespace(detect=lambda img: (None, box))
+    engine.recognizer = SimpleNamespace(alignCrop=lambda img, f: img[:112, :112], feature=describe)
+    engine.liveness = SimpleNamespace(assess=assess)
+    obs = engine.observe(image)
+    assert len(views) == 2
+    np.testing.assert_array_equal(views[0][:, ::-1], views[1])
+    np.testing.assert_allclose(obs.embedding, [0.6, 0.8])
+    assert checks == [(True, [256, 256, 512, 512])]
+    assert obs.liveness == "SPOOF"
+
+
 spec = importlib.util.spec_from_file_location("facepass_model_installer", ROOT / "scripts/install_models.py")
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)

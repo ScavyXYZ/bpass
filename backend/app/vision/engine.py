@@ -111,8 +111,17 @@ class VisionEngine:
             return Observation("CHECKING_QUALITY", "Expected a nonempty uint8 BGR image")
         with self.lock:
             # Fixed 320x320 letterbox also supports the static-shape YuNet ONNX on OpenCV 5.
-            scale = min(320 / image.shape[1], 320 / image.shape[0])
-            small = cv2.resize(image, (int(image.shape[1] * scale), int(image.shape[0] * scale)))
+            height, width = image.shape[:2]
+            scale = 320 / max(height, width)
+            interpolation = cv2.INTER_LINEAR
+            # Limit the short edge for large, nearly square camera feeds.
+            # Area filtering avoids aliasing during the large reduction.
+            short = min(height, width)
+            if short > 3 * 256 and short * scale >= 256:
+                scale = 256 / short
+                interpolation = cv2.INTER_AREA
+            size = (max(1, int(width * scale)), max(1, int(height * scale)))
+            small = cv2.resize(image, size, interpolation=interpolation)
             small = cv2.copyMakeBorder(
                 small, 0, 320 - small.shape[0], 0, 320 - small.shape[1], cv2.BORDER_CONSTANT
             )
@@ -169,11 +178,14 @@ class VisionEngine:
                 if transform is None:
                     return Observation("CHECKING_QUALITY", "Face alignment uncertain", box=box)
                 aligned = cv2.warpAffine(image, transform, (112, 112))
-            feature = (
-                self.embedding.feature(aligned)
-                if self.embedding
-                else self.recognizer.feature(aligned).flatten().astype(np.float32)
-            )
+            # Pool both orientations before normalization. They represent one
+            # observation, with just one PAD assessment on the original frame.
+            def describe(view):
+                if self.embedding:
+                    return self.embedding.feature(view)
+                return self.recognizer.feature(view).flatten().astype(np.float32)
+
+            feature = describe(aligned) + describe(cv2.flip(aligned, 1))
             norm = float(np.linalg.norm(feature))
             if not np.isfinite(feature).all() or norm < 1e-8:
                 return Observation("ERROR", "Embedding model returned an invalid vector", box=box)
