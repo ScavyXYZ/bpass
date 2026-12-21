@@ -1,5 +1,7 @@
 # Demo guide
 
+> [Чинна інструкція](uk/setup.md) · [Current guide](en/setup.md) · [Index](README.md)
+
 After dependency installation, run `python scripts/run_demo.py`. Open `http://127.0.0.1:8000/console/` and sign in with the prefilled fictional administrator. Production has no default password.
 
 Four original synthetic architectural scenes are generated locally at 1280×720. They contain no real people or external licensed footage. Capture, JPEG encoding, camera faults, database writes, access policy evaluation, telemetry and virtual actuator timers are real. Face embeddings and liveness observations are deterministic **simulations**; a moving target in the video is not a detected person.

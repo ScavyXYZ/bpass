@@ -1,5 +1,9 @@
 # Hardware integration
 
+> [Чинна інструкція](uk/esp32.md) · [Current guide](en/esp32.md) · [Index](README.md)
+>
+> Стенд / Showcase · 3 входи / entrances + 1 каса / checkout · `classic_checks=True` · [режими / modes](en/recognition.md)
+
 **Automatic terminal mode uses virtual locks only.** The serial adapter described below is a separate integration. The [operator monitor](console.md) shows authorization and live video. It does not receive a physical crossing signal.
 
 Mock is the default for every access point and is always required in demo mode. It maintains per-door monotonic unlock deadlines, auto-lock state and a bounded command replay cache. The UI shows virtual actuator state. Production must explicitly configure serial hardware through `PUT /api/hardware/{point_id}`; disconnected devices fail closed and do not silently become mock.

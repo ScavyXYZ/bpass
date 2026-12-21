@@ -1,5 +1,9 @@
 # Real face verification
 
+> [Чинна інструкція](uk/recognition.md) · [Current guide](en/recognition.md) · [Index](README.md)
+>
+> Стенд / Showcase · 3 входи / entrances + 1 каса / checkout · `classic_checks=True` · [режими / modes](en/recognition.md)
+
 ## Installation and current evidence
 
 `scripts/install_models.py` downloads the actual YuNet/SFace ONNX binaries from OpenCV Zoo, validates pinned byte counts/SHA-256, publishes complete files atomically without overwriting user files, then loads and warms up the engine. It does not download at application startup or send images to a remote service.
@@ -30,11 +34,11 @@ A Git LFS text pointer, wrong-sized file or hash mismatch is rejected. An invali
 
 The launcher refuses to start without valid loaded models. It uses the production workspace and port 8001, prompts for an initial administrator password if needed, creates a local USB camera and mock entrance if absent, and preserves existing configuration. A different `--camera` does not silently overwrite a saved source; edit it through the UI. No synthetic identity users or artificial outcomes are added.
 
-Open `http://127.0.0.1:8001/console/`, log in as `admin`, create your member profile, and voluntarily enroll with the USB webcam. During enrollment, entry and checkout, look straight ahead, turn slightly to either side, then face forward again within eight seconds. Enrollment captures three consistent LIVE samples and encrypts the resulting template. See the [offline results and limitations](recognition-uk.md). Use **Термінали → Перегляд** to monitor automatic identification. The [console guide](console.md) covers permissions and consent. Claimed-profile 1:1 checks remain available via the verification API.
+Open `http://127.0.0.1:8001/console/`, log in as `admin`, create your member profile, and voluntarily enroll with the USB webcam. Only during enrollment, look straight ahead, turn slightly to either side, then face forward again within eight seconds. Enrollment captures three consistent LIVE samples and encrypts the resulting template. See the [offline results and limitations](recognition-uk.md). Use **Термінали → Перегляд** to monitor automatic identification. The [console guide](console.md) covers permissions and consent. Claimed-profile 1:1 checks remain available via the verification API.
 
 Session results include `face_match`, `similarity`, `liveness`, `model_id`, quality and detection confidence. Cosine similarity is **not a probability or percentage confidence**. The model ID includes the exact SFace SHA-256; incompatible legacy templates require re-enrollment. Schema migration 002 adds result evidence without discarding existing events or templates.
 
-Face comparison happens separately from authorization. MiniFASNetV2/V1SE now assess live presence. The default policy requires three consecutive matches with LIVE from both models and a completed head turn. Permissions are checked before unlock. UNKNOWN waits for a clearer frame and never grants access. There is no liveness bypass switch. See [face unlock](face-unlock.md) for the installed model provenance and experimental RGB PAD limitations.
+Face comparison happens separately from authorization. MiniFASNetV2/V1SE now assess live presence. The default policy requires at least five distinct matching LIVE frames and [a sustained high score from both models](face-unlock.md), without a gesture. Permissions are checked before unlock. UNKNOWN waits for a clearer frame and never grants access. There is no liveness bypass switch. See [face unlock](face-unlock.md) for the installed model provenance and experimental RGB PAD limitations.
 
 ## Explicit image-pair diagnostic
 

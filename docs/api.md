@@ -1,5 +1,9 @@
 # API reference
 
+> [Чинна інструкція](uk/development.md) · [Current guide](en/development.md) · [Index](README.md)
+>
+> Стенд / Showcase · 3 входи / entrances + 1 каса / checkout · `classic_checks=True` · [режими / modes](en/recognition.md)
+
 The running backend publishes the complete schema at `/openapi.json` and Swagger UI at `/docs`. All operational endpoints require a session cookie; GET `/health` is public. Every mutation, including login, requires `X-FacePass-Client: console`. Cross-origin mutations and WebSocket origins are rejected.
 
 ```powershell
@@ -19,6 +23,7 @@ Invoke-RestMethod http://127.0.0.1:8000/api/cameras -WebSession $session
 | `/api/passage-terminals` | GET filter choices including deleted terminals with retained passages | Operator |
 | `/api/passages` | GET `?point=ID&direction=in&page=1`. Omit filters for all directions and terminals. Returns `items` newest first (25 per page) and `more` | Operator |
 | `/api/passages/{event_id}/photo` | GET JPEG for a retained grant | Operator |
+| `/api/system/board` | GET three terminal slots with mask 10111 (otherwise four), checkout, LED commands, controller connection and ten recent outcomes. Read-only, no balances or video payloads | Operator |
 | `/api/cameras/preview` | POST a camera configuration for up to 10 seconds of temporary preview without enrollment, recognition or database changes | Admin |
 | `/api/cameras/devices` | GET Windows DirectShow device names and indices without starting capture | Admin |
 | `/api/users` | Search/role filter, create, edit, delete personal data. Omitting `identifier` on POST generates a unique six-digit code returned with `id`. Omitting it on PUT keeps the current code. | Read: viewer; write: admin |
@@ -43,13 +48,13 @@ Enrollment requires JSON `{ "user_id":"demo-1", "camera_id":"cam-01", "consent":
 
 When creating or editing a terminal, send `camera_ids` with the complete list of entrance cameras. Omitting this field on edit keeps existing links. An empty array detaches all cameras. Detach a camera from its previous terminal before assigning it elsewhere. Busy, checkout and already assigned cameras cannot be newly linked (HTTP 409).
 
-Production face enrollment, verification, checkout and walk-up entry require a center–turn–center gesture in addition to the live-frame checks. See the [decision rules](face-unlock.md).
+Only enrollment requires a center–turn–center gesture. Entry, checkout and verification use passive PAD. See the [decision rules](face-unlock.md).
 
 Verification example: `{ "identifier":"FP-1001", "camera_id":"cam-01", "method":"face", "demo_result":"match" }`. Demo outcomes: `match`, `mismatch`, `spoof`, `uncertain`. Production does not consume `demo_result`. PIN uses `method:"pin"` and `pin:"123451"` in the demo. An NFC/QR identifier is a claim, not proof of identity; verification is still required.
 
 Face sessions expose `face_match`, cosine `similarity`, `liveness`, exact `model_id`, quality and detection confidence independently of the final access state. A face match does not authorize access when liveness is UNKNOWN/SPOOF. `/api/system` includes a `vision` readiness object with provider, hashes, warmup time and load errors; missing weights report provider UNAVAILABLE rather than implying that inference is running.
 
-Migration 003 adds `liveness_score`, `liveness_reason`, `liveness_model` and `consecutive_live`. Production requires the configured number of consecutive matching LIVE observations (default three). UNKNOWN observations keep the session pending for a clearer frame within its timeout and reset the count. `/api/system.liveness` is now a readiness object (`available`, `provider`, `model_id`, `threshold`, `error`) for the installed MiniFASNet ensemble.
+Migration 003 adds `liveness_score`, `liveness_reason`, `liveness_model` and `consecutive_live`. Production requires at least five distinct matching LIVE observations (or more if configured), with [passive score and duration checks](face-unlock.md). UNKNOWN observations keep the session pending for a clearer frame within its timeout and reset the count. `/api/system.liveness` is now a readiness object (`available`, `provider`, `model_id`, `threshold`, `error`) for the installed MiniFASNet ensemble.
 
 WebSocket `/api/ws` shares the session cookie and emits `{type,data}` messages: `telemetry`, `verification`, `access_event`, `heartbeat`. Telemetry contains camera/hardware status, resources and active session count. Each subscriber has a bounded 64-message queue; old messages drop under backpressure. Reconnect and refresh REST snapshots after connection loss. Session expiry is checked throughout connections.
 

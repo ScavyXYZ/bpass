@@ -1,5 +1,7 @@
 # Architecture
 
+> [Чинна інструкція](uk/development.md) · [Current guide](en/development.md) · [Index](README.md)
+
 ## Components and data flow
 
 FastAPI lifespan owns one Runtime and shared model instance. Each camera has an independent capture thread and single-slot latest-frame buffer. A cyclic AsyncIO scheduler handles explicit sessions. Separate per-camera tasks run automatic identification. Both use recent frames. CPU/model work and JPEG encoding run off the API loop. SQL operations use short-lived SQLite connections, foreign keys, WAL, parameterized statements and transactions. No generic repository abstraction or per-camera AI model is created.

@@ -1,5 +1,9 @@
 # Security and privacy
 
+> [Чинна інструкція](uk/operations.md) · [Current guide](en/operations.md) · [Index](README.md)
+>
+> Стенд / Showcase · 3 входи / entrances + 1 каса / checkout · `classic_checks=True` · [режими / modes](en/recognition.md)
+
 ## Trust boundary
 
 The production camera launcher enables automatic identification by default. Each eligible camera compares faces against the shared gallery while the server runs, even with the console closed. The gallery requires active consent, an active profile, a compatible template and enrollment for hands-free use or explicit inclusion in the configured list. Restrict camera placement and access to live views and photos. The separate claimed-identity API supports operator-initiated verification. Demo biometric results are simulated.

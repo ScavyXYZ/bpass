@@ -1,5 +1,7 @@
 # Known limitations and readiness
 
+> [Чинна інструкція](uk/operations.md) · [Current guide](en/operations.md) · [Index](README.md)
+
 ## Межі прототипу
 
 [Перевірка захисту від фото](recognition-uk.md) охопила 26 відео з роздруківками. Точність за часом доби й захист від повтору відео на екрані залишаються невиміряними.

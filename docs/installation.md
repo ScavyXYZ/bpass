@@ -1,5 +1,7 @@
 # Installation
 
+> [Чинна інструкція](uk/setup.md) · [Current guide](en/setup.md) · [Index](README.md)
+
 Use Python 3.12+ for the primary console. Node 22+ is needed for the optional React build and Node tests. Windows/Python 3.14 was exercised. Install Python dependencies in a project venv. Use `npm.cmd` in PowerShell when script execution policy blocks `npm.ps1`. No OS-wide changes or activation script is needed.
 
 ```powershell

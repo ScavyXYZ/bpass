@@ -1,5 +1,9 @@
 # Benchmark results
 
+> [Чинна інструкція](uk/recognition.md) · [Current guide](en/recognition.md) · [Index](README.md)
+>
+> Стенд / Showcase · 3 входи / entrances + 1 каса / checkout · `classic_checks=True` · [режими / modes](en/recognition.md)
+
 Див. також [виміри точності на ORL, перевірку друкованих фото та швидкість одного й чотирьох потоків](recognition-uk.md).
 
 Raw measurements and environment metadata: [`benchmarks/results.json`](../benchmarks/results.json). Baseline before capture cadence adjustment: [`results.initial.json`](../benchmarks/results.initial.json).

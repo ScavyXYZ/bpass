@@ -1,5 +1,9 @@
 # Configuration
 
+> [Чинна інструкція](uk/configuration.md) · [Current guide](en/configuration.md) · [Index](README.md)
+>
+> Стенд / Showcase · 3 входи / entrances + 1 каса / checkout · `classic_checks=True` · [режими / modes](en/recognition.md)
+
 Pydantic Settings reads `.env` and `FACEPASS_*` environment variables. Paths are relative to the repository when using the launcher. Production and demo have separate SQLite files and encryption keys.
 
 ## Режими автоматичного проходу
@@ -20,6 +24,7 @@ Pydantic Settings reads `.env` and `FACEPASS_*` environment variables. Paths are
 
 | Змінна | Типове значення | Призначення |
 | --- | --- | --- |
+| `FACEPASS_CLASSIC_CHECKS` | `false` у Config | Спрощені перевірки. На стенді `run_showcase.py` задає `true` |
 | `FACEPASS_PROTOTYPE` | `false` у Config | Автоматичне підключення камер у режимі реальних моделей |
 | `FACEPASS_TURNSTILE_USERS` | `[]` | JSON-масив до 5 000 кодів |
 | `FACEPASS_TURNSTILE_FILE` | відсутній | Файл замінює масив кодів під час запуску |

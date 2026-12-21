@@ -1,5 +1,7 @@
 # Validation report — 2026-12-07
 
+> [Чинна інструкція](uk/development.md) · [Current guide](en/development.md) · [Index](README.md)
+
 This historical report covers the earlier UI. See [testing](testing.md) for the current console and test results.
 
 ## Face-unlock implementation at the time
