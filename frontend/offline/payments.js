@@ -119,7 +119,7 @@ export function checkout(container, cameras, demo, people, admin, fail, fixedSta
     input.disabled=true;
     if(demo) form.elements.buyer.disabled=true;
     result.className='';
-    result.textContent=demo?'Перевіряємо обличчя…':'Погляньте прямо, трохи поверніть голову вбік і знову подивіться прямо.';
+    result.textContent=demo?'Перевіряємо обличчя…':'Погляньте в камеру й зачекайте на підтвердження оплати.';
     submit.textContent='Перевірка…';
     const abort = new AbortController();
     const cancel = () => abort.abort();

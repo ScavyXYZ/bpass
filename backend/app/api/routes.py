@@ -41,6 +41,7 @@ from app.cameras.worker import CameraWorker
 from app.core.security import password_hash, password_matches, token_digest
 from app.database.store import uid, utcnow
 from app.services.runtime import Runtime
+from app.services.board import board_snapshot
 from app.services.readiness import showcase_readiness
 
 router = APIRouter(prefix="/api")
@@ -860,6 +861,7 @@ def system(rt: Runtime = Depends(runtime)) -> dict:
     return dict(
         mode=rt.config.mode,
         version="0.1.0",
+        classic_checks=rt.config.classic_checks,
         vision_ready=rt.vision.ready,
         vision_error=rt.vision.error,
         vision=rt.vision.status(),
@@ -878,6 +880,12 @@ def system(rt: Runtime = Depends(runtime)) -> dict:
 @router.get("/system/audit", dependencies=[Depends(administrator)])
 def audit(rt: Runtime = Depends(runtime)) -> list[dict]:
     return rt.store.all("SELECT * FROM system_events ORDER BY created_at DESC LIMIT 200")
+
+
+@router.get("/system/board", dependencies=[Depends(operator)])
+async def board(response: Response, rt: Runtime = Depends(runtime)):
+    response.headers["Cache-Control"] = "no-store"
+    return board_snapshot(rt)
 
 
 @router.get("/system/readiness", dependencies=[Depends(operator)])

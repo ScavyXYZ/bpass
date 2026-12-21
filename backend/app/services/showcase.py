@@ -42,7 +42,7 @@ def prepare_showcase(config, usb_indices):
                 )
             db.execute(
                 """INSERT INTO cameras(id,name,source_type,source,width,height,capture_fps,
-                inference_fps,access_point_id,checkout) VALUES(?,?,'usb',?,640,480,20,6,?,?)""",
+                inference_fps,access_point_id,checkout) VALUES(?,?,'usb',?,640,480,20,8,?,?)""",
                 (f"showcase-cam-{channel}", name, str(index), point, int(checkout)),
             )
         db.execute("INSERT INTO settings(key,value) VALUES('showcase_usb',?)", (layout,))

@@ -80,6 +80,13 @@ def encode_frame(points, hardware, workers, *, checkout_camera=None, checkout_st
     return ("BP1:" + "".join(channels).ljust(4, "-") + "\n").encode("ascii")
 
 
+def skip_second_pair(frame):
+    """Keep the checkout in position five while skipping the disabled GPIO pair."""
+    if not frame.startswith(b"BP1:"):
+        return frame
+    return frame[:5] + b"-" + frame[5:7] + frame[8:]
+
+
 class LedDisplay:
     def __init__(self, port, points, *, checkout_camera=None):
         if len(points) > 5:
@@ -88,6 +95,7 @@ class LedDisplay:
             raise ValueError("Checkout indication needs channel 5")
         self.port = port
         self.active_port = None
+        self.skip_second = False
         self.points = points
         self.checkout_camera = checkout_camera
         self.payment_state = "-"
@@ -153,11 +161,14 @@ class LedDisplay:
             try:
                 port = find_board_port() if self.port == "auto" else self.port
                 with serial.Serial(port, 115200, timeout=0.05, write_timeout=0.2) as link:
+                    self.skip_second = False
                     opened = time.monotonic()
                     last_hello = None
                     while not self.stop.is_set():
                         line = link.read_until(b"\n", size=64)
                         now = time.monotonic()
+                        if line.strip() == b"MASK:10111":
+                            self.skip_second = True
                         if line.strip() == HELLO:
                             if not self.connected:
                                 logger.info("BPASS LED connected on %s", port)
@@ -169,7 +180,7 @@ class LedDisplay:
                             raise OSError("BPASS LED heartbeat lost")
                         updated, frame = self.latest
                         if self.connected and frame and now - updated < 0.4:
-                            link.write(frame)
+                            link.write(skip_second_pair(frame) if self.skip_second else frame)
                         self.stop.wait(0.05)
                     if self.connected:
                         count = 5 if self.checkout_camera else max(4, len(self.points))

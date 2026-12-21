@@ -31,6 +31,8 @@ void consume(char c, uint32_t now) {
         else overflow = true;
         return;
     }
+    // Only an explicit diagnostic frame can energize both LEDs in a pair.
+    const bool lampTest = !overflow && used == 8 && memcmp(line, "TEST:ALL", 8) == 0;
     const size_t length = used;
     bool valid = !overflow && length >= 8 && length <= sizeof(line) && memcmp(line, "BP1:", 4) == 0;
     used = 0;
@@ -38,10 +40,13 @@ void consume(char c, uint32_t now) {
     for (size_t i = 4; valid && i < length; ++i) {
         valid = line[i] == 'G' || line[i] == 'R' || line[i] == '-';
     }
-    if (!valid) return;
+    if (!valid && !lampTest) return;
     char next[channels];
-    memset(next, '-', sizeof(next));
-    memcpy(next, line + 4, length - 4);
+    memset(next, lampTest ? 'B' : '-', sizeof(next));
+    if (!lampTest) memcpy(next, line + 4, length - 4);
+#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+    next[1] = '-';  // GPIO23 and GPIO5 are out of service, including lamp tests.
+#endif
     bool changed = !online || memcmp(states, next, sizeof(states)) != 0;
     memcpy(states, next, sizeof(states));
     receivedAt = now;
@@ -56,8 +61,9 @@ void consume(char c, uint32_t now) {
 void display(uint32_t now) {
     if (now - receivedAt >= timeoutMs) online = false;
     for (size_t i = 0; i < sizeof(states); ++i) {
-        const bool pass = online && states[i] == 'G';
-        const bool stop = online ? states[i] == 'R' : (i == 0 && (now % 1000) < 250);
+        const bool both = online && states[i] == 'B';
+        const bool pass = both || (online && states[i] == 'G');
+        const bool stop = online ? (both || states[i] == 'R') : (i == 0 && (now % 1000) < 250);
         if (!pass) digitalWrite(green[i], LOW);
         digitalWrite(red[i], stop ? HIGH : LOW);
         if (pass) digitalWrite(green[i], HIGH);
@@ -81,6 +87,9 @@ void setup() {
     }
     Serial.begin(115200);
     display(millis());
+#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+    Serial.println("MASK:10111");
+#endif
     Serial.println("BPASS-LED/1");
 }
 
@@ -91,6 +100,9 @@ void loop() {
     }
     display(now);
     if (now - announcedAt >= 500) {
+#if !defined(CONFIG_IDF_TARGET_ESP32C3)
+        Serial.println("MASK:10111");
+#endif
         Serial.println("BPASS-LED/1");
         announcedAt = now;
     }

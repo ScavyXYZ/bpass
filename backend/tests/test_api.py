@@ -104,6 +104,7 @@ def test_viewer_cannot_mutate(client):
     client.post("/api/auth/logout")
     client.post("/api/auth/login", json={"identifier": "viewer", "password": "Viewer-Password-123"})
     assert client.get("/api/cameras").status_code == 200
+    assert client.get("/api/system/board").status_code == 403
     assert client.post("/api/cameras", json={"name": "Camera"}).status_code == 403
     assert client.post("/api/access-points/door-1/unlock").status_code == 403
 

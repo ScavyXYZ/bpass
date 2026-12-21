@@ -164,6 +164,30 @@ def walkthrough(page, url):
     click("Оплатити обличчям")
     expect(page.locator("#payment-result.out")).to_contain_text("64,50")
     assert page.evaluate("document.body.scrollWidth<=innerWidth")
+    section("Стенд")
+    expect(page.locator(".bd-card")).to_have_count(5)
+    expect(page.locator(".bd-events")).to_contain_text("Недостатньо коштів")
+    expect(page.locator(".bd-events")).to_contain_text("Оплачено")
+    expect(page.locator(".bd-events")).to_contain_text("Вихід")
+    expect(page.locator(".bd-events")).to_contain_text("У доступі відмовлено")
+    assert page.evaluate("document.body.scrollWidth<=innerWidth")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.wait_for_function("""() => [...document.querySelectorAll('.bd-card img')]
+        .filter(img => img.naturalWidth > 0).length === 5""")
+    page.locator(".bd-full").click()
+    page.wait_for_function("!!document.fullscreenElement")
+    if os.getenv("BPASS_BOARD_PREVIEW"):
+        page.screenshot(path=os.environ["BPASS_BOARD_PREVIEW"])
+    page.locator(".bd-full").click()
+    page.wait_for_function("!document.fullscreenElement")
+    for action, count in [("disconnect", 4), ("reconnect", 5)]:
+        response = page.request.post(
+            url + "/api/demo/cameras/cam-01/" + action, headers={"X-FacePass-Client": "console"}
+        )
+        assert response.ok
+        expect(page.locator(".bd-card.online")).to_have_count(count)
+    page.wait_for_function("document.querySelector('.bd-card img')?.naturalWidth>0")
+    print("Board: 5 feeds, access, denial, checkout, mobile layout and fullscreen")
     section("Термінали")
     expect(row(gate)).to_be_visible()
     assert not errors, errors

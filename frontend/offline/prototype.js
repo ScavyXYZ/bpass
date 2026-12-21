@@ -1,8 +1,10 @@
 import {api, escape as e, options} from './api.js';
 import {checkout, money, topUp} from './payments.js';
+import {mountBoard} from './board.js';
+let stopBoard;
 const $=s=>document.querySelector(s), root=$('#root'), modal=$('#modal');
 const logo='<strong class="logo"><svg viewBox="0 0 32 32"><path d="M1 3h13v6H7v20H1zM18 3h13v26h-6V9h-7zM10 14l12-4v15l-12 4z"/></svg>bpass</strong>';
-const labels={log:'Журнал',users:'Користувачі',points:'Термінали',cams:'Камери',payments:'Каса'};
+const labels={log:'Журнал',users:'Користувачі',points:'Термінали',cams:'Камери',payments:'Каса',board:'Стенд'};
 function routeTab(){
  const q=new URLSearchParams(location.search);
  return q.get('checkout')?'payments':Object.hasOwn(labels,q.get('tab'))?q.get('tab'):'log';
@@ -62,7 +64,7 @@ function stopTile(img){
  img.removeAttribute('src');
 }
 function startTile(img){
- if(liveTiles.has(img)||document.hidden||!img.isConnected||tab!=='cams')return;
+ if(liveTiles.has(img)||document.hidden||!img.isConnected||!['cams','board'].includes(tab))return;
  const tile={};
  liveTiles.set(img,tile);
  const path='/api/cameras/'+encodeURIComponent(img.dataset.camera);
@@ -100,7 +102,7 @@ function resetTiles(){
 }
 function watchTiles(){
  resetTiles();
- if(!document.hidden&&tab==='cams')document.querySelectorAll('img[data-camera]').forEach(img=>tileObserver.observe(img));
+ if(!document.hidden&&['cams','board'].includes(tab))document.querySelectorAll('img[data-camera]').forEach(img=>tileObserver.observe(img));
 }
 document.addEventListener('visibilitychange',watchTiles);
 window.addEventListener('pagehide',resetTiles);
@@ -110,6 +112,7 @@ function toast(s){clearTimeout(toastTimer);$('#toast').textContent=s;toastTimer=
 function message(err){if(err.message.startsWith('USB №'))return err.message;if(err.message==='Terminal busy')return 'Дочекайтеся завершення перевірки й закриття замка.';if(err.status===404)return 'Запис уже недоступний. Оновіть сторінку.';return ({401:'Увійдіть знову',403:'Недостатньо прав',409:'Перевірте унікальність коду або доступність камери',422:'Перевірте введені дані й адресу камери',503:'Камера або моделі недоступні'})[err.status]||err.message}
 function fail(err){if(err.status===401){modal.close();login()}else if(modal.open)$('#modal .error').textContent=message(err);else toast(message(err))}
 function login(){
+ stopBoard?.();stopBoard=null;
  resetTiles();
  epoch++;user=null;search=point=direction='';page=1;document.title='Вхід · bpass';
  root.innerHTML=`<form class="login">${logo}<h2>Вхід у систему</h2>${field('Логін','identifier',demo?'admin':'')}${field('Пароль','password',demo?'FacePass-Demo-2026!':'','password')}<p class="error"></p><button class="primary">Увійти</button></form>`;
@@ -137,7 +140,6 @@ modal.onclose=()=>{
  }
 };
 const laneLabels={
- FACE_CENTER:'Подивіться прямо', FACE_TURN:'Трохи поверніть голову вбік', FACE_RETURN:'Знову подивіться прямо',
  TURNSTILE_READY:'Очікування людини', VERIFYING:'Обличчя в кадрі · перевірка',
  CHECKING_QUALITY:'Перевірка якості зображення', MULTIPLE:'У кадрі кілька облич',
  ACCESS_GRANTED:'Прохід дозволено', ACCESS_DENIED:'У доступі відмовлено',
@@ -177,7 +179,7 @@ function terminals(){
 function readiness(){
  const saved=Number(sessionStorage.getItem('bpass.expectedCameras'));
  const online=cams.filter(c=>c.enabled).length;
- const expected=[3,4,5].includes(saved)?saved:[3,4,5].includes(online)?online:3;
+ const expected=tab==='board'?5:[3,4,5].includes(saved)?saved:[3,4,5].includes(online)?online:3;
  dialog('Перевірка стенда',`<p>Перед показом підключіть телефони до Iriun. Каса використовує окрему камеру.</p>
   <label>Камер на стенді<select id="expected-cameras">${[3,4,5].map(n=>`<option value="${n}" ${expected===n?'selected':''}>${n}</option>`).join('')}</select></label>
   <label class="check"><input type="checkbox" id="check-controller">Перевіряти контролер</label>
@@ -344,6 +346,7 @@ async function log(){
  if($('#content')._html!==html){$('#content').innerHTML=html;$('#content')._html=html}
 }
 async function render(){
+ stopBoard?.();stopBoard=null;
  resetTiles();
  const n=++epoch;
  if(user.role_id==='viewer'&&tab!=='cams'){
@@ -353,7 +356,7 @@ async function render(){
  const stationId=tab==='payments'?new URLSearchParams(location.search).get('checkout'):null;
  const title=stationId?'Стійка оплати':tab==='log'?'Журнал проходів':labels[tab];
  document.title=title+' · bpass';
- const pending=Promise.all([api(tab==='log'?'/passage-terminals':'/access-points'),api('/cameras'),...(tab==='users'||(tab==='payments'&&demo)?[api('/users?role=member'),tab==='users'?api('/permissions'):[],api('/payments/balances')]:[])]);
+ const pending=tab==='board'?Promise.resolve([[],[]]):Promise.all([api(tab==='log'?'/passage-terminals':'/access-points'),api('/cameras'),...(tab==='users'||(tab==='payments'&&demo)?[api('/users?role=member'),tab==='users'?api('/permissions'):[],api('/payments/balances')]:[])]);
  const add={users:['person','Додати користувача'],points:['point','Додати термінал'],cams:['cam','Додати камеру']};
  const links=Object.keys(labels).filter(k=>user.role_id!=='viewer'||k==='cams').map(k=>
    btn(k,labels[k]).replace('<button',k===tab?'<button aria-current="page"':'<button')).join('');
@@ -371,7 +374,9 @@ async function render(){
  people.forEach(u=>Object.assign(u,balances.get(u.id)));
  if(action)action.disabled=false;
  $('#content').removeAttribute('aria-busy');
- if(tab==='log'){
+ if(tab==='board'){
+   stopBoard=mountBoard($('main'),{laneLabels,fail,watchTiles,resetTiles});
+ }else if(tab==='log'){
  if(!points.some(p=>p.id===point))point='';
  $('#filter').innerHTML=`<div class="filters"><select aria-label="Термінал" id="point"><option value="">Усі термінали</option>${options(points,'name',point)}</select><select aria-label="Напрямок" id="direction"><option value="">Вхід і вихід</option>${options(directions,'name',direction)}</select><small>Вхід і вихід чергуються для кожної людини. Фактичний рух не відстежується.</small></div>`;
  $('#filter').onchange=()=>{point=$('#point').value;direction=$('#direction').value;page=1;log().catch(fail)};
@@ -460,7 +465,7 @@ function enroll(id){
  const priority=c=>Number(c.status==='ONLINE')*4+Number(granted.has(c.access_point_id))*2+Number(!c.checkout);
  const available=cams.filter(c=>c.enabled&&(c.access_point_id||c.checkout)).sort((a,b)=>priority(b)-priority(a));
  if(!available.length){dialog('Обличчя','Спочатку призначте ввімкнену камеру терміналу або касі. '+btn('cams','До камер'));return}
- dialog('Реєстрація обличчя',`<div><b>${e(member.name)} · ${e(member.identifier)}</b><small>${e(accessSummary(member))}</small></div>`+select('Камера','camera',available.map(c=>({id:c.id,name:c.name+' · '+assignment(c)+' · '+cameraStatus(c)})))+`<div id="live">${preview(available[0].id)}</div><p>Погляньте прямо, трохи поверніть голову вбік і поверніться до центру. Затримайтеся на секунду в кожному положенні.</p><label class="check"><input required type="checkbox">Є згода на розпізнавання обличчя та збереження фото проходів</label><p id="progress"></p>`,async f=>{
+ dialog('Реєстрація обличчя',`<div><b>${e(member.name)} · ${e(member.identifier)}</b><small>${e(accessSummary(member))}</small></div>`+select('Камера','camera',available.map(c=>({id:c.id,name:c.name+' · '+assignment(c)+' · '+cameraStatus(c)})))+`<div id="live">${preview(available[0].id)}</div><p>Дивіться прямо в камеру, доки система збере три кадри. Стежте за підказками під відео.</p><label class="check"><input required type="checkbox">Є згода на розпізнавання обличчя та збереження фото проходів</label><p id="progress"></p>`,async f=>{
  const progress=$('#progress');
  const camera=$('#modal select');
  camera.disabled=true;

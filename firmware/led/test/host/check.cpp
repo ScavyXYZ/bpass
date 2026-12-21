@@ -6,12 +6,17 @@ void send(const char* message) {
     while (Serial.available()) loop();
 }
 
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+constexpr bool second = true;
+#else
+constexpr bool second = false;
+#endif
 int main() {
     setup();
     send("BP1:GR");
     assert(!pins[green[0]]);
     send("RG\n");
-    assert(pins[green[0]] && pins[red[1]] && pins[red[2]] && pins[green[3]]);
+    assert(pins[green[0]] && pins[red[1]] == second && pins[red[2]] && pins[green[3]]);
     assert(!pins[red[0]] && !pins[green[1]] && !pins[green[2]] && !pins[red[3]]);
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
     assert(pins[8] == LOW);
@@ -29,7 +34,7 @@ int main() {
     send("BP1:-G--\n");
     clockMs = 100;
     loop();
-    assert(!pins[red[0]] && pins[green[1]] && !pins[red[1]]);
+    assert(!pins[red[0]] && pins[green[1]] == second && !pins[red[1]]);
     clockMs = 1001;
     loop();
     assert(!pins[green[1]]);
@@ -50,4 +55,15 @@ int main() {
     send("BP1:RRRR\n");
     assert(!pins[17] && !pins[16]);
 #endif
+    send("TEST:ALL\n");
+    for (size_t i = 0; i < channels; ++i) {
+        const bool enabled = i != 1 || second;
+        assert(pins[red[i]] == enabled && pins[green[i]] == enabled);
+    }
+    send("BP1:RRRR\nBP1:BBBB\n");
+    assert(pins[red[0]] && !pins[green[0]]);
+    send("TEST:ALL\n");
+    clockMs += timeoutMs;
+    loop();
+    for (size_t i = 0; i < channels; ++i) assert(!pins[green[i]]);
 }
